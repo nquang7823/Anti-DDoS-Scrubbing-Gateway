@@ -115,13 +115,6 @@ graph TD
   2. Truy vấn bảng `alerts` tìm bản ghi có cùng `dedupe_key` được tạo trong vòng 60 giây qua.
   3. **Nếu tìm thấy:** Chỉ cập nhật tăng trường bộ đếm `dispatch_count = dispatch_count + 1` và cập nhật thông tin đo đạc mới vào cột `metadata` (JSONB). **Tuyệt đối không gửi tin nhắn mới lên Telegram.**
   4. **Nếu không tìm thấy:** Thêm bản ghi alert mới vào DB với `dispatch_count = 1`. Định dạng tin nhắn HTML theo mẫu và thực hiện gọi API POST lên Telegram bot gửi tin nhắn mới.
-* **Quy trình Leo thang Nhà mạng (ISP Escalation Flow):**
-  1. **Tự động đề xuất:** Khi thông số lưu lượng đi vào một Dịch vụ bảo vệ vượt ngưỡng **8 Gbps** liên tục trong **3 chu kỳ polling** (tương đương 15 giây), hệ thống tự động nâng mức cảnh báo sự cố lên `CRITICAL`.
-  2. Bổ sung tiền tố `[ISP ESCALATION RECOMMENDED]` vào tin nhắn cảnh báo gửi lên Telegram.
-  3. Hiển thị cảnh báo màu đỏ và nút hành động "Trigger ISP Escalation" trên Dashboard Admin.
-  4. **Kích hoạt thủ công:** Khi Admin nhấn nút, hệ thống gọi API `POST /v1/alerts/evaluate-isp-escalation`.
-  5. API Server thực thi quảng bá định tuyến BGP Blackhole (thông qua API của ISP hoặc ExaBGP) đối với địa chỉ IP đích đang bị tấn công nhằm drop sạch gói tin ngay tại biên mạng của ISP.
-  6. Cập nhật trạng thái cảnh báo sang `ISP_ESCALATED` và ghi nhận lịch sử audit log.
 
 ### 4.4. Threat Intelligence Ingestion (Đồng bộ Danh tiếng)
 * **Scheduler Daemon:** Định kỳ chạy tác vụ ngầm dựa trên biểu thức Cron cấu hình cho từng nguồn Feed (ví dụ: `0 */2 * * *` - mỗi 2 giờ).
