@@ -70,31 +70,32 @@ Dự án này nằm trong miền nghiệp vụ an toàn thông tin (Security Pla
 Hệ thống được chia thành 5 phân lớp vận hành biệt lập để đảm bảo tính module hóa, bảo mật và hiệu năng:
 
 ```mermaid
-graph TD
-    subgraph Management Plane (Lớp Quản trị)
-        Dashboard[React Dashboard UI]
+%%{init: {'theme': 'base', 'themeVariables': {'primaryColor': '#4f46e5', 'primaryTextColor': '#ffffff', 'primaryBorderColor': '#3730a3', 'lineColor': '#94a3b8', 'secondaryColor': '#10b981', 'tertiaryColor': '#f59e0b', 'background': '#ffffff', 'mainBkg': '#f8fafc', 'nodeBorder': '#cbd5e1', 'clusterBkg': '#f1f5f9', 'clusterBorder': '#e2e8f0', 'titleColor': '#1e293b', 'edgeLabelBackground': '#ffffff', 'textColor': '#334155'}}}%%
+flowchart TD
+    subgraph managementPlane["Management Plane (Lớp Quản trị)"]
+        Dashboard["React Dashboard UI"]
     end
 
-    subgraph Control Plane (Lớp Điều khiển)
-        ControlPlane[Go API Server]
-        PolicyCompiler[Policy Compiler]
-        AlertDispatcher[Incident & Alert Dispatcher]
+    subgraph controlPlane["Control Plane (Lớp Điều khiển)"]
+        ControlPlane["Go API Server"]
+        PolicyCompiler["Policy Compiler"]
+        AlertDispatcher["Incident & Alert Dispatcher"]
         ControlPlane --> PolicyCompiler
         ControlPlane --> AlertDispatcher
     end
 
-    subgraph Database Layer (Lớp Lưu trữ)
+    subgraph databaseLayer["Database Layer (Lớp Lưu trữ)"]
         DB[(PostgreSQL Database)]
     end
 
-    subgraph Node Plane (Lớp Đệm Vận hành)
-        Agent[Go Node Agent Daemon]
+    subgraph nodePlane["Node Plane (Lớp Đệm Vận hành)"]
+        Agent["Go Node Agent Daemon"]
     end
 
-    subgraph Data Plane (Lớp Nhân Kernel)
-        XDP[eBPF/XDP Program]
-        NIC[WAN Interface Card]
-        BackendNIC[Backend Link Interface]
+    subgraph dataPlane["Data Plane (Lớp Nhân Kernel)"]
+        XDP["eBPF/XDP Program"]
+        NIC["WAN Interface Card"]
+        BackendNIC["Backend Link Interface"]
         XDP -->|Process Packets| NIC
     end
 
@@ -123,6 +124,7 @@ graph TD
 Sơ đồ dưới đây thể hiện cách một gói tin đi qua eBPF/XDP Data Plane tại Kernel Space:
 
 ```mermaid
+%%{init: {'theme': 'base', 'themeVariables': {'primaryColor': '#4f46e5', 'primaryTextColor': '#ffffff', 'primaryBorderColor': '#3730a3', 'lineColor': '#94a3b8', 'secondaryColor': '#10b981', 'tertiaryColor': '#f59e0b', 'background': '#ffffff', 'mainBkg': '#f8fafc', 'nodeBorder': '#cbd5e1', 'clusterBkg': '#f1f5f9', 'clusterBorder': '#e2e8f0', 'titleColor': '#1e293b', 'edgeLabelBackground': '#ffffff', 'textColor': '#334155'}}}%%
 flowchart TD
     Start([Nhận gói tin tại WAN NIC]) --> Hook[XDP Entry Hook]
     Hook --> Parse[Phân tích Ethernet / IP / Protocol Header]
@@ -257,6 +259,7 @@ struct xdp_drop_event {
 Để cập nhật chính sách mà không làm gián đoạn dòng gói tin (zero packet loss) và tránh tình trạng chính sách bị cập nhật nửa chừng (race condition), Node Agent và Kernel sẽ phối hợp qua thuật toán sau:
 
 ```mermaid
+%%{init: {'theme': 'base', 'themeVariables': {'primaryColor': '#4f46e5', 'primaryTextColor': '#ffffff', 'primaryBorderColor': '#3730a3', 'lineColor': '#94a3b8', 'secondaryColor': '#10b981', 'tertiaryColor': '#f59e0b', 'background': '#ffffff', 'mainBkg': '#f8fafc', 'nodeBorder': '#cbd5e1', 'clusterBkg': '#f1f5f9', 'clusterBorder': '#e2e8f0', 'titleColor': '#1e293b', 'edgeLabelBackground': '#ffffff', 'textColor': '#334155'}}}%%
 sequenceDiagram
     participant CP as Control Plane (Go)
     participant AG as Node Agent (Go)
@@ -268,50 +271,101 @@ sequenceDiagram
     AG->>KM: 2. Đọc giá trị slot hiện tại (ví dụ: đang là 0)
     Note over AG: Xác định slot rảnh là 1
     AG->>M1: 3. Xóa dữ liệu cũ và nạp cấu hình mới vào Maps Hệ 1
-    Note over AG: Việc nạp dữ liệu diễn ra hoàn toàn an toàn,<br>Kernel vẫn đang đọc từ Maps Hệ 0
+    Note over AG: Việc nạp dữ liệu diễn ra hoàn toàn an toàn,<br/>Kernel vẫn đang đọc từ Maps Hệ 0
     AG->>KM: 4. Ghi nguyên tử active_slot_map[0] = 1
     Note over KM: Chuyển đổi trạng thái chỉ trong 1 lệnh duy nhất
     Note over M1: Nhân Linux bắt đầu định tuyến gói tin theo Maps Hệ 1
-    AG->>M0: 5. (Tùy chọn) Xóa dọn dẹp dữ liệu cũ trên Maps Hệ 0
+    Note over AG: Đợi Grace Period (50ms - 100ms) để các<br/>gói tin đang xử lý dở ở Maps Hệ 0 kết thúc hoàn toàn
+    AG->>M0: 5. Xóa dọn dẹp dữ liệu cũ trên Maps Hệ 0
 ```
+
+> [!IMPORTANT]
+> **Grace Period (Khoảng trễ đồng bộ):** Node Agent bắt buộc phải trì hoãn một khoảng thời gian (Grace Period, đề xuất 50-100ms) sau khi đổi active slot map trước khi tiến hành dọn dẹp hệ map cũ để đảm bảo không xảy ra race condition với các gói tin eBPF đang được xử lý song song trên các core CPU khác.
+
 
 #### 4.4.2. Cơ chế phân giải ARP/Neighbor Discovery
 Khi sử dụng hành động `Redirect` chuyển tiếp gói tin ra ngoài, chương trình eBPF/XDP cần biết chính xác địa chỉ MAC đích của gateway tiếp theo (`dest_mac`) ứng với cổng ra (`output_interface`). Do đó:
 * **Node Agent** sẽ định kỳ thực hiện gửi truy vấn ARP hoặc tra cứu bảng ARP cache của hệ điều hành để tìm địa chỉ MAC tương ứng với IP gateway của interface cấu hình.
-* Kết quả MAC phân giải thành công (`resolved_dst_mac`) sẽ được điền vào cấu trúc rule trước khi nạp xuống eBPF map.
-* **Fail-Closed:** Nếu không thể phân giải được MAC (ví dụ gateway ngoại tuyến), Agent sẽ cấu hình quy tắc đó ở trạng thái khóa an toàn (Fail-Closed, bỏ qua hoặc drop) để tránh gói tin bị gửi vô định hướng gây lộ lọt thông tin.
+* Kết quả MAC phân giải thành công (`resolved_dst_mac`) sẽ được kiểm chứng với cấu hình hoặc cơ chế xác thực MAC trước khi điền vào cấu trúc rule nạp xuống eBPF map.
+* **Chống ARP Spoofing (ARP Verification):** Hệ thống không tự động tin tưởng thay đổi MAC động. Nếu phát hiện thay đổi địa chỉ MAC mà không có cấu hình ARP tĩnh hoặc whitelist MAC tương ứng, hệ thống sẽ từ chối cập nhật tự động, giữ nguyên địa chỉ MAC cũ trong thời gian ngắn để kiểm chứng và gửi cảnh báo khẩn cấp.
+* **Fail-Closed:** Nếu không thể phân giải được MAC (ví dụ gateway ngoại tuyến), Agent sẽ cấu hình quy tắc đó ở trạng thái khóa an toàn (Fail-Closed, drop gói tin chuyển tiếp) để tránh gói tin bị gửi vô định hướng hoặc chuyển hướng sai địa chỉ, đồng thời gửi cảnh báo về Control Plane.
+
+```mermaid
+%%{init: {'theme': 'base', 'themeVariables': {'primaryColor': '#4f46e5', 'primaryTextColor': '#ffffff', 'primaryBorderColor': '#3730a3', 'lineColor': '#94a3b8', 'secondaryColor': '#10b981', 'tertiaryColor': '#f59e0b', 'background': '#ffffff', 'mainBkg': '#f8fafc', 'nodeBorder': '#cbd5e1', 'clusterBkg': '#f1f5f9', 'clusterBorder': '#e2e8f0', 'titleColor': '#1e293b', 'textColor': '#334155'}}}%%
+flowchart TD
+    Start([Định kỳ / Nhận cấu hình mới]) --> QueryARP[Gửi truy vấn ARP / Tra cứu ARP Cache]
+    QueryARP --> CheckMAC{Phân giải thành công?}
+    
+    CheckMAC -->|Không| FailClosed[Kích hoạt Fail-Closed]
+    FailClosed --> SetDrop[Cấu hình Rule Drop / Block]
+    SetDrop --> LoadMaps[Nạp cấu hình xuống eBPF maps]
+    SetDrop --> SendAlert[Gửi cảnh báo ARP thất bại về Control Plane]
+    
+    CheckMAC -->|Có| CompareMAC{MAC có thay đổi?}
+    CompareMAC -->|Không| NormalProcess[Cập nhật resolved_dst_mac vào Custom Rule]
+    NormalProcess --> LoadMaps
+    
+    CompareMAC -->|Có| ARPSpoofCheck{Có cấu hình ARP Tĩnh?}
+    ARPSpoofCheck -->|Có| AlertSpoof[Gửi cảnh báo ARP Spoofing khẩn cấp]
+    AlertSpoof --> KeepOld[Giữ nguyên MAC cũ trong thời gian ngắn]
+    KeepOld --> WaitAdmin[Chờ Admin xác nhận]
+    
+    ARPSpoofCheck -->|Không| NormalProcess
+```
+
 
 #### 4.4.3. Thuật toán Gộp Cảnh báo Telegram & Throttling
 Để chống spam tin nhắn cảnh báo lên Telegram Bot khi bị tấn công DDoS volumetric, lớp Control Plane sử dụng cơ chế gom cụm (Deduplication) dựa trên cơ sở dữ liệu:
 
-```
-                  Nhận Telemetry Event từ Agent
-                                |
-                 Sinh khóa gộp (Dedupe Key):
-          "severity:type:affected_service_id"
-                                |
-          Tìm alert trong DB có cùng Dedupe Key 
-                   tạo trong vòng 60 giây qua
-                                |
-                    +-----------+-----------+
-                    |                       |
-               [Tìm thấy]             [Không tìm thấy]
-                    |                       |
-         Cập nhật tăng bộ đếm        Thêm mới alert vào DB
-        dispatch_count = count+1    (dispatch_count = 1)
-         Cập nhật metadata JSONB            |
-                    |                 Gửi tin nhắn HTML
-          (Không gửi Telegram)       mới lên Telegram Bot
+```mermaid
+%%{init: {'theme': 'base', 'themeVariables': {'primaryColor': '#4f46e5', 'primaryTextColor': '#ffffff', 'primaryBorderColor': '#3730a3', 'lineColor': '#94a3b8', 'secondaryColor': '#10b981', 'tertiaryColor': '#f59e0b', 'background': '#ffffff', 'mainBkg': '#f8fafc', 'nodeBorder': '#cbd5e1', 'clusterBkg': '#f1f5f9', 'clusterBorder': '#e2e8f0', 'titleColor': '#1e293b', 'textColor': '#334155'}}}%%
+flowchart TD
+    Start([Nhận Telemetry Event từ Agent]) --> GenKey["Sinh khóa gộp Dedupe Key:<br/>'severity:type:affected_service_id'"]
+    GenKey --> QueryDB{"Tìm alert trong DB có cùng Dedupe Key<br/>tạo trong vòng 60 giây qua?"}
+    
+    QueryDB -->|Tìm thấy| Found["Cập nhật tăng bộ đếm:<br/>dispatch_count = dispatch_count + 1"]
+    Found --> UpdateMetadata["Cập nhật thông tin mới vào metadata JSONB"]
+    UpdateMetadata --> NoSend([Kết thúc: Không gửi Telegram])
+    
+    QueryDB -->|Không tìm thấy| NotFound["Thêm mới alert vào DB<br/>dispatch_count = 1"]
+    NotFound --> SendHTML["Định dạng tin nhắn HTML"]
+    SendHTML --> SendTelegram([Gửi tin nhắn mới lên Telegram Bot])
 ```
 
 #### 4.4.4. Giải quyết Xung đột Threat Feed & Whitelist
-Khi hệ thống đồng bộ danh sách IP xấu từ Threat Intelligence Feeds toàn cầu, có khả năng một số IP hoặc dải IP trùng lặp với dải IP nằm trong danh sách tin cậy (Whitelist) của khách hàng.
+Khi hệ thống đồng bộ danh sách IP xấu từ Threat Intelligence Feeds toàn cầu, có khả năng một số IP hoặc dải IP trùng lặp với dải IP nằm trong danh sách tin cậy (Whitelist) của khách hàng hoặc dải IP hạ tầng hệ thống.
 * **Quy trình xử lý:**
-  1. Sau khi nạp IP từ Feed, hệ thống thực hiện quét phát hiện giao thoa mạng bằng toán tử mạng của PostgreSQL (`reputation_entries.cidr && whitelist.cidr`).
+  1. Sau khi nạp IP từ Feed, hệ thống thực hiện quét phát hiện giao thoa mạng bằng toán tử mạng của PostgreSQL (`reputation_entries.cidr && whitelist.cidr`). 
+     * *Tối ưu hóa hiệu năng:* Để tránh làm nghẽn Database do số lượng IP xấu khổng lồ, tác vụ so khớp giao thoa mạng được thực hiện bất đồng bộ (Asynchronous) theo batch hoặc sử dụng bảng tạm/materialized views.
   2. Nếu phát hiện trùng lặp, một bản ghi xung đột được tạo trong bảng `feed_conflicts` với trạng thái mặc định là `unresolved`.
-  3. Khi biên dịch Policy Snapshot cho khách hàng:
+  3. **Hệ thống Whitelist Hạ tầng Cứng (Hardcoded Infrastructure Whitelist):** Control Plane bắt buộc duy trì một danh sách các IP/Subnet hạ tầng thiết yếu (Control Plane, DNS, internal gateway, Node Agent). Mọi nỗ lực chặn các dải IP này từ Threat Feeds hay Blacklist thủ công đều bị loại bỏ tự động ở tầng biên dịch chính sách.
+  4. Khi biên dịch Policy Snapshot cho khách hàng:
      * Nếu trạng thái xung đột là `unresolved` hoặc `bypassed`: Hệ thống tự động loại bỏ IP đó khỏi danh sách chặn gửi xuống Agent. **Whitelist của khách hàng luôn có độ ưu tiên cao nhất** để bảo toàn dịch vụ hợp lệ của họ.
-     * Nếu trạng thái xung đột là `blocked` (do Admin ghi đè): Hệ thống giữ lại IP chặn đó trong blacklist gửi xuống Agent.
+     * Nếu trạng thái xung đột là `blocked` (do Admin ghi đè): Hệ thống giữ lại IP chặn đó trong blacklist gửi xuống Agent (trừ các IP thuộc Whitelist Hạ tầng Cứng).
+
+```mermaid
+%%{init: {'theme': 'base', 'themeVariables': {'primaryColor': '#4f46e5', 'primaryTextColor': '#ffffff', 'primaryBorderColor': '#3730a3', 'lineColor': '#94a3b8', 'secondaryColor': '#10b981', 'tertiaryColor': '#f59e0b', 'background': '#ffffff', 'mainBkg': '#f8fafc', 'nodeBorder': '#cbd5e1', 'clusterBkg': '#f1f5f9', 'clusterBorder': '#e2e8f0', 'titleColor': '#1e293b', 'textColor': '#334155'}}}%%
+flowchart TD
+    StartIngress([Đồng bộ Threat Feed hoàn tất]) --> DetectConflict[So khớp IP: reputation_entries.cidr && whitelist.cidr]
+    DetectConflict --> IsOverlap{Phát hiện giao thoa?}
+    
+    IsOverlap -->|Có| CreateConflict["Tạo bản ghi feed_conflicts<br/>Trạng thái mặc định: unresolved"]
+    IsOverlap -->|Không| EndIngress([Kết thúc nạp feed])
+    CreateConflict --> EndIngress
+    
+    StartCompile([Biên dịch Policy Snapshot]) --> UnionList[Hợp nhất Blacklist thủ công & Threat Feed IP]
+    UnionList --> CheckConflict{Trùng khớp với Whitelist của khách hàng?}
+    
+    CheckConflict -->|Không| KeepIP[Giữ IP trong Snapshot Blacklist]
+    CheckConflict -->|Có| QueryStatus[Tra cứu trạng thái trong feed_conflicts]
+    
+    QueryStatus --> StatusDecision{Trạng thái là gì?}
+    StatusDecision -->|unresolved / bypassed| WhitelistWins["Loại bỏ IP khỏi Blacklist gửi xuống Agent<br/>* Whitelist ưu tiên cao nhất *"]
+    StatusDecision -->|blocked| AdminBlock[Giữ IP chặn trong Blacklist gửi xuống Agent]
+    
+    WhitelistWins & AdminBlock & KeepIP --> EndCompile([Snapshot hoàn thành])
+```
+
 
 ---
 
@@ -377,8 +431,9 @@ Các API chính được phân quyền rõ ràng qua Middleware JWT. Dưới đ�
 #### 3. API Kích hoạt Phiên Giả lập (Admin Impersonation)
 * **`POST /api/v1/admin/impersonate`**
   * Quyền hạn: Chỉ `RoleAdmin`.
-  * Yêu cầu Body: `{"target_user_id": "uuid-cua-khach-hang"}`
-  * Phản hồi: Sinh JWT Token mới chứa claim `view_owner_user_id` và cờ `is_impersonation: true`. Token này có thời hạn ngắn (tối đa 15 phút).
+  * Yêu cầu Body: `{"target_user_id": "uuid-cua-khach-hang", "reason": "Lý do giả lập hỗ trợ kỹ thuật"}`
+  * Phản hồi: Sinh JWT Token mới chứa claim `view_owner_user_id`, `admin_user_id` (ID của Admin thực hiện) và cờ `is_impersonation: true`. Token này có thời hạn ngắn (tối đa 15 phút).
+  * **Cơ chế ghi nhật ký (Impersonation Auditing):** Mỗi khi tạo phiên giả lập, hệ thống bắt buộc ghi lại một bản ghi log trong bảng `admin_impersonation_logs` (ghi vết admin, user bị giả lập, thời gian và lý do thực hiện).
 
 ---
 
@@ -387,30 +442,32 @@ Các API chính được phân quyền rõ ràng qua Middleware JWT. Dưới đ�
 Để đảm bảo tính nhất quán của thiết kế cơ sở dữ liệu đã nêu trong PRD, dưới đây là sơ đồ quan hệ thực thể (ERD) mô tả các bảng chính:
 
 ```mermaid
+%%{init: {'theme': 'base', 'themeVariables': {'primaryColor': '#4f46e5', 'primaryTextColor': '#ffffff', 'primaryBorderColor': '#3730a3', 'lineColor': '#94a3b8', 'secondaryColor': '#10b981', 'tertiaryColor': '#f59e0b', 'background': '#ffffff', 'mainBkg': '#f8fafc', 'nodeBorder': '#cbd5e1', 'clusterBkg': '#f1f5f9', 'clusterBorder': '#e2e8f0', 'titleColor': '#1e293b', 'edgeLabelBackground': '#ffffff', 'textColor': '#334155'}}}%%
 erDiagram
-    app_users ||--o{ tenant_ip_allocations : "sở hữu"
-    app_users ||--o{ user_sessions : "tạo"
-    app_users ||--o{ services : "cấu hình"
-    app_users ||--o{ whitelist : "cấu hình"
-    app_users ||--o{ blacklist : "chặn"
-    app_users ||--o{ rules : "thiết lập"
-    app_users ||--o{ udp_source_port_blocks : "chặn"
-    app_users ||--o{ policy_snapshots : "ký duyệt"
-    app_users ||--o{ telegram_configs : "cấu hình"
-    app_users ||--o{ alerts : "nhận"
-    app_users ||--o{ audit_logs : "thực hiện"
+    app_users ||--o{ tenant_ip_allocations : "sở hữu" %% }
+    app_users ||--o{ user_sessions : "tạo" %% }
+    app_users ||--o{ services : "cấu hình" %% }
+    app_users ||--o{ whitelist : "cấu hình" %% }
+    app_users ||--o{ blacklist : "chặn" %% }
+    app_users ||--o{ rules : "thiết lập" %% }
+    app_users ||--o{ udp_source_port_blocks : "chặn" %% }
+    app_users ||--o{ policy_snapshots : "ký duyệt" %% }
+    app_users ||--o{ telegram_configs : "cấu hình" %% }
+    app_users ||--o{ alerts : "nhận" %% }
+    app_users ||--o{ audit_logs : "thực hiện" %% }
 
-    feed_sources ||--o{ feed_runs : "ghi nhận"
-    feed_sources ||--o{ reputation_entries : "chứa"
-    reputation_entries ||--o{ feed_conflicts : "gây ra"
-    whitelist ||--o{ feed_conflicts : "bị xung đột"
-    services ||--o{ alerts : "bị ảnh hưởng"
+    feed_sources ||--o{ feed_runs : "ghi nhận" %% }
+    feed_sources ||--o{ reputation_entries : "chứa" %% }
+    reputation_entries ||--o{ feed_conflicts : "gây ra" %% }
+    whitelist ||--o{ feed_conflicts : "bị xung đột" %% }
+    services ||--o{ alerts : "bị ảnh hưởng" %% }
 ```
 
 ### Các quy tắc thiết kế DB quan trọng:
 1. **Ràng buộc kiểm tra sở hữu IP (check_tenant_ip_ownership):** Trước khi một bản ghi được chèn hoặc cập nhật vào các bảng `services`, `whitelist`, `blacklist`, hoặc `rules`, một Trigger ở mức Database sẽ truy vấn bảng `tenant_ip_allocations` để kiểm tra xem `cidr` mới có nằm trong dải IP đã cấp cho khách hàng hay không. Nếu không, giao dịch bị hủy bỏ (`RAISE EXCEPTION`), ngăn chặn triệt để cấu hình sai.
 2. **Row-Level Security (RLS):** Tất cả các câu lệnh thao tác trên bảng cấu hình sẽ tự động được lọc theo `owner_user_id = app.current_actor_id` thông qua chính sách RLS của PostgreSQL để cô lập hoàn toàn dữ liệu giữa các khách hàng, ngay cả khi lập trình viên quên viết điều kiện `WHERE` ở tầng mã nguồn ứng dụng.
 3. **Audit Trail độc lập:** Triggers `log_services_change` và `log_generic_change` tự động thu thập thông tin người dùng từ biến phiên động (`current_setting('app.current_actor_id')`) để ghi vết lịch sử thay đổi cấu hình vào bảng `audit_logs`.
+   * *Bảo mật phiên giả lập:* Nếu phát hiện hành động bắt nguồn từ phiên giả lập (Token chứa `is_impersonation: true`), hệ thống ghi nhận `actor_id` là ID của Admin (`admin_user_id`) thay vì ghi đè bằng ID khách hàng bị giả lập, đảm bảo tính chống từ chối (non-repudiation).
 
 ---
 
@@ -419,10 +476,11 @@ erDiagram
 | Rủi ro kỹ thuật | Mức độ ảnh hưởng | Khả năng xảy ra | Biện pháp khắc phục |
 | :--- | :--- | :--- | :--- |
 | **Tràn bộ nhớ hoặc Verifier từ chối chương trình eBPF:** Do số lượng luật lọc quá nhiều hoặc logic phức tạp vượt giới hạn chỉ thị của nhân Linux. | Cao | Trung bình | Tách nhỏ logic bằng cơ chế Tail Calls, sử dụng LPM Trie để tìm kiếm IP với độ phức tạp $O(L)$ thay vì duyệt mảng tuyến tính $O(N)$. |
-| **Bất đồng bộ chính sách khi nạp cấu hình:** Node Agent đang ghi dở luật lọc thì xảy ra sự cố mạng hoặc lỗi ghi, làm chương trình eBPF chạy với cấu hình lỗi. | Cao | Thấp | Áp dụng cơ chế **Double-Buffering A/B Map Swap** nguyên tử. Việc ghi diễn ra trên Map rảnh, chỉ kích hoạt khi hoán đổi slot thành công. |
-| **Không phân giải được địa chỉ MAC đích (ARP Failure):** Khi card mạng đầu ra thay đổi hoặc gateway gặp sự cố, dẫn đến việc chuyển tiếp gói tin bị sai hướng. | Cao | Trung bình | Node Agent liên tục theo dõi ARP cache. Nếu phân giải thất bại, áp dụng cơ chế **Fail-Closed** (drop/block) để bảo vệ an toàn hệ thống. |
-| **Spam cảnh báo làm cạn kiệt API Telegram:** Khi bị tấn công volumetric với tần suất drop hàng triệu gói/giây. | Trung bình | Cao | Áp dụng thuật toán **Deduplication & Throttling** trong 60 giây dựa trên Database như mô tả ở mục 4.4.3. |
-| **Admin lạm dụng quyền giả lập để sửa đổi cấu hình:** Admin sửa đổi thông tin khi đang trong phiên giả lập chỉ đọc của khách hàng. | Cao | Thấp | Middleware API của Control Plane chặn cứng tất cả các phương thức thay đổi (POST, PUT, PATCH, DELETE) đối với token có cờ `is_impersonation: true`. |
+| **Bất đồng bộ hoặc Race Condition khi hoán đổi Map A/B:** Node Agent dọn dẹp Map cũ quá sớm gây xung đột với các luồng gói tin eBPF đang chạy song song trên các nhân CPU khác. | Cao | Trung bình | Áp dụng cơ chế **Double-Buffering A/B Map Swap** nguyên tử. Bắt buộc áp dụng **Grace Period trì hoãn từ 50-100ms** trước khi xóa dọn dẹp Map inactive cũ. |
+| **Bị đầu độc ARP (ARP Spoofing) hoặc lỗi phân giải MAC:** Kẻ tấn công giả mạo Gateway để chặn dòng lưu lượng sạch hoặc Gateway gặp sự cố. | Cao | Trung bình | Node Agent liên tục theo dõi ARP cache kết hợp xác thực MAC. Nếu MAC thay đổi mà không cấu hình ARP Tĩnh, chặn áp dụng và báo động. Nếu phân giải thất bại hoàn toàn, áp dụng cơ chế **Fail-Closed** (drop gói tin) và cảnh báo. |
+| **Spam cảnh báo hoặc tấn công API Control Plane gây DoS:** Khi bị tấn công volumetric với tần suất drop lớn hoặc spam API quản trị làm tràn kết nối DB. | Cao | Trung bình | Áp dụng thuật toán **Deduplication & Throttling** cho Telegram; đồng thời thiết lập **Rate Limiting Middleware** cho toàn bộ API Control Plane. |
+| **Admin lạm dụng phiên giả lập hoặc lộ thông tin nhạy cảm:** Admin xem dữ liệu nhạy cảm hoặc giả mạo hành động khi giả lập khách hàng. | Cao | Thấp | Middleware API của Control Plane chặn cứng mọi thay đổi (POST/PUT/DELETE) với token giả lập. Token giả lập chứa cả `admin_user_id`, mọi phiên giả lập đều ghi log `admin_impersonation_logs` chi tiết. |
+| **Đồng bộ Threat Feed khổng lồ gây nghẽn DB và tự chặn hạ tầng:** Threat Feed chứa hàng triệu dòng gây quá tải truy vấn và nguy cơ chứa IP của hệ thống. | Cao | Trung bình | So khớp CIDR bất đồng bộ theo batch. Duy trì danh sách **Whitelist Hạ tầng Cứng** không thể bị chặn bởi bất kỳ Threat Feed hay Blacklist nào. |
 
 ---
 
@@ -431,6 +489,7 @@ erDiagram
 Kế hoạch triển khai dự án được chia làm 5 giai đoạn chính trong vòng 4 tuần:
 
 ```mermaid
+%%{init: {'theme': 'base', 'themeVariables': {'primaryColor': '#4f46e5', 'primaryTextColor': '#ffffff', 'primaryBorderColor': '#3730a3', 'lineColor': '#94a3b8', 'secondaryColor': '#10b981', 'tertiaryColor': '#f59e0b', 'background': '#ffffff', 'mainBkg': '#f8fafc', 'nodeBorder': '#cbd5e1', 'clusterBkg': '#f1f5f9', 'clusterBorder': '#e2e8f0', 'titleColor': '#1e293b', 'textColor': '#334155'}}}%%
 gantt
     title Kế hoạch Triển khai dự án Anti-DDoS Scrubbing Gateway
     dateFormat  YYYY-MM-DD
@@ -464,10 +523,12 @@ Hệ thống bảo vệ DDoS là một mục tiêu tấn công trọng điểm, 
 
 ### 8.1. Bảo mật dữ liệu tĩnh (Encryption at Rest)
 * Các thông tin nhạy cảm lưu trong Database như `bot_token` của Telegram và credentials của Threat Feeds bắt buộc phải được mã hóa đối xứng bằng thuật toán **AES-256-GCM** ở tầng ứng dụng (Go API Server) trước khi ghi vào cơ sở dữ liệu.
+* **Quản lý IV & Khóa:** Mỗi lần thực hiện mã hóa, ứng dụng bắt buộc phải tạo một Vector khởi tạo (Initialization Vector - IV/Nonce) ngẫu nhiên 12-byte bằng bộ sinh số ngẫu nhiên an toàn `crypto/rand` của Go. IV được lưu trữ đi kèm với bản mã trong DB để ngăn chặn tấn công tái sử dụng luồng khóa (key stream reuse). Có cơ chế xoay vòng khóa (key rotation) định kỳ.
 * Khóa mã hóa được cấu hình qua biến môi trường của hệ thống và tuyệt đối không được ghi vết hoặc hiển thị ra log. Các API phản hồi thông tin cấu hình này ra Dashboard phải che dấu bằng chuỗi ký tự ẩn (`*****`).
 
-### 8.2. Bảo mật truyền tải dữ liệu (Security in Transit)
+### 8.2. Bảo mật truyền tải dữ liệu & Xác thực Node (Security in Transit & Node Auth)
 * Giao tiếp giữa Control Plane và Node Agent bắt buộc phải đi qua giao thức **mTLS (Mutual TLS)** sử dụng chứng chỉ số được cấp phát nội bộ để đảm bảo cả hai bên đều xác thực được danh tính của nhau, ngăn chặn tấn công giả mạo (Man-in-the-Middle).
+* **Định danh qua Client Cert:** Control Plane trích xuất thông tin định danh Common Name (CN) từ Client Certificate trong kết nối mTLS để thực hiện phân quyền và chứng thực thực thể cho Node Agent tương ứng, tránh việc phụ thuộc hoàn toàn vào Token tĩnh được lưu trên ổ đĩa của Node. Nếu có sử dụng Node Token bổ sung, file chứa token trên Agent phải được phân quyền giới hạn nghiêm ngặt (`0400` hoặc `0600`) chỉ cho phép tài khoản `root` đọc.
 * Giao tiếp giữa Dashboard và Control Plane bắt buộc sử dụng HTTPS / TLS 1.3.
 
 ### 8.3. eBPF Security & Isolation
@@ -475,9 +536,18 @@ Hệ thống bảo vệ DDoS là một mục tiêu tấn công trọng điểm, 
 * Node Agent chạy dưới quyền `root` để quản lý eBPF Maps nhưng giao tiếp với bên ngoài chỉ thông qua các cổng mạng nội bộ được giới hạn nghiêm ngặt.
 
 ### 8.4. Bảo vệ phiên giả lập của Admin
-* Phiên giả lập (`Admin View-User Session`) sinh ra một JWT Token đặc biệt có chứa claim `view_owner_user_id`, `admin_user_id` và cờ `is_impersonation: true`.
+* Phiên giả lập (`Admin View-User Session`) sinh ra một JWT Token đặc biệt có chứa claim `view_owner_user_id`, `admin_user_id` (định danh Admin thực sự) và cờ `is_impersonation: true`.
 * **Middlewares kiểm tra an toàn:** Lớp Middleware tại Go API Server sẽ chặn tất cả các yêu cầu thay đổi trạng thái (POST, PUT, PATCH, DELETE) nếu phát hiện token có chứa cờ giả lập, trả về lỗi `403 Forbidden` ngay lập tức.
+* **Audit Trail chặt chẽ:** Tất cả các truy cập đọc (GET) hoặc hành vi khởi tạo phiên giả lập đều được lưu trữ vết cụ thể trong bảng `admin_impersonation_logs` để ngăn chặn việc xem trộm thông tin của khách hàng mà không có lý do/không được kiểm soát.
 * **Hạn chế thời gian:** Token giả lập có thời gian hết hạn (TTL) rất ngắn, tối đa là 15 phút.
+
+### 8.5. Giới hạn tần suất truy cập API Control Plane (API Rate Limiting)
+* Tích hợp Middleware giới hạn tần suất truy cập (Rate Limiting) trên tất cả các REST API Endpoints của Control Plane để ngăn chặn các cuộc tấn công DoS/brute-force nhắm vào lớp quản trị trong lúc hệ thống đang chịu tải cao bởi tấn công DDoS ở Data Plane.
+* Giới hạn tần suất chặt chẽ đối với các API tốn tài nguyên xử lý như `/api/v1/admin/impersonate` và `/api/v1/agent/snapshot`.
+
+### 8.6. Phòng chống độc hại từ nguồn cấp ngoài (Threat Feed & Blacklist Sanitization)
+* Duy trì một danh sách **Whitelist Hạ tầng Cứng (Hardcoded Infrastructure Whitelist)** bao gồm IP của các API Control Plane, máy chủ DNS, Router, và các IP Node Agent. Bộ lập lịch Policy Compiler sẽ tự động lọc bỏ các IP này khỏi bất kỳ danh sách chặn nào để đảm bảo hệ thống không bao giờ tự chặn chính mình.
+* Việc kiểm tra xung đột CIDR giữa Threat Feed và Whitelist của Tenant được thiết kế bất đồng bộ để tránh gây nghẽn Database.
 
 ---
 
