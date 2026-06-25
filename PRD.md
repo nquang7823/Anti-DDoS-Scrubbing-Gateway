@@ -81,7 +81,7 @@ graph TD
 ## 4. Yêu cầu Chức năng Chi tiết (Detailed Functional Requirements)
 
 ### 4.1. eBPF/XDP Data Plane (Kernel Space)
-* **Không phụ thuộc CO-RE (Compile Once - Run Everywhere):** Mã nguồn C của chương trình eBPF được biên dịch trực tiếp tại máy chủ cài đặt dựa trên bộ header của nhân Linux cục bộ hiện hành để đảm bảo tính tương thích phần cứng tối đa.
+* **Sử dụng eBPF CO-RE (Compile Once - Run Everywhere):** Loại bỏ sự phụ thuộc vào các công cụ biên dịch (`clang`, `llvm`, kernel-headers) trên các Node Agent chạy thực tế. Mã nguồn eBPF được biên dịch sẵn thành file bytecode ELF ở môi trường CI/CD an toàn dựa trên định dạng BTF (BPF Type Format) của nhân Linux, đảm bảo tính tương thích phần cứng tối đa và giảm bề mặt tấn công.
 * **Đặc tả eBPF Maps:**
   * `active_slot_map` (`BPF_MAP_TYPE_ARRAY`): Kích thước 1 phần tử, lưu giá trị slot hoạt động (`0` hoặc `1`).
   * `whitelist_map_0` / `whitelist_map_1` (`BPF_MAP_TYPE_LPM_TRIE`): Lưu trữ CIDR whitelist. Key là `struct lpm_key_v4` gồm độ dài prefix và địa chỉ IP. Trùng khớp sẽ được `XDP_PASS`.
@@ -314,7 +314,7 @@ CREATE TABLE feed_conflicts (
 -- =========================================================================
 CREATE TABLE telegram_configs (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    bot_token VARCHAR(255) NOT NULL,
+    bot_token VARCHAR(512) NOT NULL, -- Chứa token đã được mã hóa đối xứng AES-256-GCM tầng ứng dụng (Base64/Hex)
     chat_id VARCHAR(50) NOT NULL,
     parse_mode VARCHAR(20) NOT NULL DEFAULT 'HTML' CHECK (parse_mode IN ('HTML', 'Markdown', 'MarkdownV2')),
     enabled BOOLEAN DEFAULT TRUE,
@@ -412,6 +412,113 @@ $$ LANGUAGE plpgsql;
 CREATE TRIGGER trg_audit_services
 AFTER INSERT OR UPDATE OR DELETE ON services
 FOR EACH ROW EXECUTE FUNCTION log_services_change();
+
+-- Đăng ký trigger ghi vết cho các bảng rules, whitelist, blacklist, telegram_configs, app_users
+CREATE OR REPLACE FUNCTION log_generic_change()
+RETURNS TRIGGER AS $$
+DECLARE
+    v_actor UUID;
+    v_reason TEXT;
+    v_action VARCHAR(50);
+BEGIN
+    BEGIN
+        v_actor := NULLIF(current_setting('app.current_actor_id', true), '')::UUID;
+    EXCEPTION WHEN OTHERS THEN
+        v_actor := NULL;
+    END;
+
+    BEGIN
+        v_reason := NULLIF(current_setting('app.current_reason', true), '');
+    EXCEPTION WHEN OTHERS THEN
+        v_reason := 'Không ghi nhận lý do';
+    END;
+
+    v_action := TG_OP || '_' || UPPER(TG_TABLE_NAME);
+
+    IF (TG_OP = 'INSERT') THEN
+        INSERT INTO audit_logs (actor_user_id, action, target_type, target_id, old_values, new_values, reason)
+        VALUES (v_actor, v_action, TG_TABLE_NAME, NEW.id, NULL, to_jsonb(NEW), v_reason);
+        RETURN NEW;
+    ELSIF (TG_OP = 'UPDATE') THEN
+        INSERT INTO audit_logs (actor_user_id, action, target_type, target_id, old_values, new_values, reason)
+        VALUES (v_actor, v_action, TG_TABLE_NAME, NEW.id, to_jsonb(OLD), to_jsonb(NEW), v_reason);
+        RETURN NEW;
+    ELSIF (TG_OP = 'DELETE') THEN
+        INSERT INTO audit_logs (actor_user_id, action, target_type, target_id, old_values, new_values, reason)
+        VALUES (v_actor, v_action, TG_TABLE_NAME, OLD.id, to_jsonb(OLD), NULL, v_reason);
+        RETURN OLD;
+    END IF;
+    RETURN NULL;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER trg_audit_rules AFTER INSERT OR UPDATE OR DELETE ON rules FOR EACH ROW EXECUTE FUNCTION log_generic_change();
+CREATE TRIGGER trg_audit_whitelist AFTER INSERT OR UPDATE OR DELETE ON whitelist FOR EACH ROW EXECUTE FUNCTION log_generic_change();
+CREATE TRIGGER trg_audit_blacklist AFTER INSERT OR UPDATE OR DELETE ON blacklist FOR EACH ROW EXECUTE FUNCTION log_generic_change();
+CREATE TRIGGER trg_audit_telegram_configs AFTER INSERT OR UPDATE OR DELETE ON telegram_configs FOR EACH ROW EXECUTE FUNCTION log_generic_change();
+CREATE TRIGGER trg_audit_app_users AFTER INSERT OR UPDATE OR DELETE ON app_users FOR EACH ROW EXECUTE FUNCTION log_generic_change();
+
+-- =========================================================================
+-- 5.3. Ràng buộc cô lập IP và Chính sách Row-Level Security (RLS)
+-- =========================================================================
+
+-- 5.3.1. Trigger kiểm tra sở hữu IP (Tenant IP Ownership Check)
+CREATE OR REPLACE FUNCTION check_tenant_ip_ownership()
+RETURNS TRIGGER AS $$
+DECLARE
+    v_owner UUID;
+    v_cidr CIDR;
+    v_is_valid BOOLEAN;
+BEGIN
+    IF TG_TABLE_NAME = 'services' THEN
+        v_owner := NEW.owner_user_id;
+        v_cidr := NEW.backend_cidr;
+    ELSIF TG_TABLE_NAME = 'whitelist' THEN
+        v_owner := NEW.owner_user_id;
+        v_cidr := NEW.cidr;
+    ELSIF TG_TABLE_NAME = 'blacklist' THEN
+        IF NEW.owner_user_id IS NULL THEN
+            RETURN NEW;
+        END IF;
+        v_owner := NEW.owner_user_id;
+        v_cidr := NEW.cidr;
+    ELSIF TG_TABLE_NAME = 'rules' THEN
+        v_owner := NEW.owner_user_id;
+        v_cidr := NEW.dst_cidr;
+    ELSE
+        RETURN NEW;
+    END IF;
+
+    IF v_cidr IS NOT NULL THEN
+        SELECT EXISTS (
+            SELECT 1 FROM tenant_ip_allocations
+            WHERE user_id = v_owner AND cidr >>= v_cidr
+        ) INTO v_is_valid;
+
+        IF NOT v_is_valid THEN
+            RAISE EXCEPTION 'Địa chỉ IP hoặc dải mạng % không thuộc quyền sở hữu của người dùng %', v_cidr, v_owner;
+        END IF;
+    END IF;
+
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER trg_check_ip_services BEFORE INSERT OR UPDATE ON services FOR EACH ROW EXECUTE FUNCTION check_tenant_ip_ownership();
+CREATE TRIGGER trg_check_ip_whitelist BEFORE INSERT OR UPDATE ON whitelist FOR EACH ROW EXECUTE FUNCTION check_tenant_ip_ownership();
+CREATE TRIGGER trg_check_ip_blacklist BEFORE INSERT OR UPDATE ON blacklist FOR EACH ROW EXECUTE FUNCTION check_tenant_ip_ownership();
+CREATE TRIGGER trg_check_ip_rules BEFORE INSERT OR UPDATE ON rules FOR EACH ROW EXECUTE FUNCTION check_tenant_ip_ownership();
+
+-- 5.3.2. Cấu hình Row-Level Security (RLS)
+ALTER TABLE services ENABLE ROW LEVEL SECURITY;
+ALTER TABLE whitelist ENABLE ROW LEVEL SECURITY;
+ALTER TABLE rules ENABLE ROW LEVEL SECURITY;
+ALTER TABLE telegram_configs ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY services_tenant_isolation ON services FOR ALL USING (owner_user_id = NULLIF(current_setting('app.current_actor_id', true), '')::UUID OR (SELECT role FROM app_users WHERE id = NULLIF(current_setting('app.current_actor_id', true), '')::UUID) = 'admin');
+CREATE POLICY whitelist_tenant_isolation ON whitelist FOR ALL USING (owner_user_id = NULLIF(current_setting('app.current_actor_id', true), '')::UUID OR (SELECT role FROM app_users WHERE id = NULLIF(current_setting('app.current_actor_id', true), '')::UUID) = 'admin');
+CREATE POLICY rules_tenant_isolation ON rules FOR ALL USING (owner_user_id = NULLIF(current_setting('app.current_actor_id', true), '')::UUID OR (SELECT role FROM app_users WHERE id = NULLIF(current_setting('app.current_actor_id', true), '')::UUID) = 'admin');
+CREATE POLICY telegram_configs_tenant_isolation ON telegram_configs FOR ALL USING (owner_user_id = NULLIF(current_setting('app.current_actor_id', true), '')::UUID OR (SELECT role FROM app_users WHERE id = NULLIF(current_setting('app.current_actor_id', true), '')::UUID) = 'admin');
 ```
 
 ---
