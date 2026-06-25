@@ -147,13 +147,23 @@ CREATE TABLE app_users (
 );
 
 -- =========================================================================
+-- BẢNG PHỤ TRỢ: PHÂN PHỐI IP CHO KHÁCH HÀNG (tenant_ip_allocations)
+-- =========================================================================
+CREATE TABLE tenant_ip_allocations (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    user_id UUID NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
+    cidr CIDR NOT NULL, -- Dải IP cấp cho khách hàng để lọc và bảo vệ
+    assigned_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
+
+-- =========================================================================
 -- BẢNG 2: PHIÊN ĐĂNG NHẬP (user_sessions)
 -- =========================================================================
 CREATE TABLE user_sessions (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     user_id UUID NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
     view_owner_user_id UUID REFERENCES app_users(id) ON DELETE SET NULL, -- Phục vụ impersonation
-    token TEXT UNIQUE NOT NULL,
+    token_hash VARCHAR(64) UNIQUE NOT NULL, -- Lưu hash SHA-256 của session token để đảm bảo an toàn tĩnh
     expires_at TIMESTAMP WITH TIME ZONE NOT NULL,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
@@ -346,11 +356,13 @@ CREATE TABLE audit_logs (
 ### 5.1. Đặc tả Chỉ mục Hiệu năng (Database Indexes)
 Để hỗ trợ so khớp mạng tốc độ cao ở lớp logic và hiển thị dữ liệu lớn trên Dashboard, các chỉ mục sau được thiết lập:
 * **Chỉ mục GiST cho kiểu dữ liệu mạng CIDR (PostgreSQL Network Types):**
+  * `CREATE INDEX idx_tenant_ip_allocations_cidr ON tenant_ip_allocations USING gist (cidr);`
   * `CREATE INDEX idx_services_backend_cidr ON services USING gist (backend_cidr);`
   * `CREATE INDEX idx_whitelist_cidr ON whitelist USING gist (cidr);`
   * `CREATE INDEX idx_blacklist_cidr ON blacklist USING gist (cidr);`
   * `CREATE INDEX idx_reputation_entries_cidr ON reputation_entries USING gist (cidr);`
 * **Chỉ mục B-Tree cho liên kết và khóa định danh cô lập:**
+  * `CREATE INDEX idx_tenant_ip_allocations_user ON tenant_ip_allocations(user_id);`
   * `CREATE INDEX idx_services_owner ON services(owner_user_id);`
   * `CREATE INDEX idx_rules_owner ON rules(owner_user_id, priority);`
   * `CREATE INDEX idx_blacklist_owner ON blacklist(owner_user_id);`
@@ -474,3 +486,44 @@ Dashboard chia các chức năng chính trên Sidebar thành ba nhóm lớn: **O
 * **Xác minh Giả lập Admin:** Đăng nhập tài khoản Admin, kích hoạt chế độ "View Config" một tài khoản user. Kiểm tra xem giao diện có ẩn nút thêm/sửa/xóa và API của các thao tác ghi có trả về `403 Forbidden` hay không.
 * **Xác minh Gộp Cảnh báo Telegram:** Sử dụng công cụ sinh lưu lượng (Traffic Generator) gửi hàng ngàn sự kiện drop về Control Plane. Đảm bảo tin nhắn Telegram chỉ bắn duy nhất 1 lần trong chu kỳ 60 giây và số lượng gộp sự kiện tăng đều trong DB.
 * **Xác minh Xử lý Xung đột Threat Feed:** Đăng ký một IP của khách hàng vào whitelist, đồng thời thêm IP đó vào một nguồn Threat Feed. Kích hoạt đồng bộ, kiểm tra xem bản ghi xung đột `unresolved` có được sinh ra tự động hay không và xác minh IP đó không bị chặn trong snapshot được biên dịch của khách hàng.
+
+---
+
+## 9. Đánh giá An ninh mạng & Thiết kế Cải tiến
+
+Hệ thống đã tích hợp các cơ chế bảo mật và tối ưu hóa kiến trúc sau dựa trên đánh giá của Chuyên gia An ninh mạng để khắc phục triệt để các lỗ hổng thiết kế:
+
+### 9.1. Xác thực & Cách ly Khách hàng (Tenant Isolation)
+* **Phân bổ IP Rõ ràng:** Sử dụng bảng `tenant_ip_allocations` làm nguồn dữ liệu tin cậy (Single Source of Truth). Mọi cấu hình liên quan đến địa chỉ IP (`services`, `whitelist`, `blacklist`, `rules`) của khách hàng phải được Control Plane xác thực là mạng con thuộc quyền sở hữu của họ trước khi lưu vào DB (sử dụng toán tử mạng `>>=` của PostgreSQL).
+* **Ràng buộc cô lập tầng Database:** Áp dụng cơ chế Row-Level Security (RLS) kết hợp với các trigger/check constraints trên các bảng cấu hình để kiểm tra địa chỉ IP mới thêm/sửa có thuộc dải được cấp của khách hàng (`tenant_ip_allocations`) hay không. Đối với bảng `blacklist`, chỉ cho phép tài khoản Admin ghi đè các dòng có `owner_user_id` là NULL (chặn toàn cục).
+* **Mã hóa Session Token:** Thay đổi lưu trữ session sang dạng băm `token_hash` (sử dụng SHA-256) trong bảng `user_sessions` với Session Token được sinh bằng bộ sinh số ngẫu nhiên an toàn mật mã (CSPRNG) trong Go (`crypto/rand`) có độ dài tối thiểu 32 bytes để tránh lộ lọt phiên làm việc khi xảy ra rò rỉ dữ liệu tĩnh.
+* **Bảo vệ luồng giả lập (Admin Impersonation):** 
+  * Cơ chế giả lập (`Admin View-User Session`) bắt buộc phải do Admin thực thi từ một API endpoint chỉ dành riêng cho Admin và được phân quyền chặt chẽ.
+  * JWT sinh ra cho phiên giả lập ngoài claim `view_owner_user_id` phải chứa thêm claim `admin_user_id` và cờ `is_impersonation: true`.
+  * Middleware của Control Plane bắt buộc phải kiểm tra quyền Admin hiện tại và tính hợp lệ của chữ ký token, đồng thời giới hạn thời gian hết hạn (TTL) của token giả lập tối đa từ 15-30 phút.
+
+### 9.2. Bảo vệ Node Agent & eBPF Kernel Space
+* **Sử dụng eBPF CO-RE (Compile Once - Run Everywhere):** Loại bỏ sự phụ thuộc vào các công cụ biên dịch (`clang`, `llvm`, kernel-headers) trên các Node Agent chạy thực tế. Mã nguồn eBPF được biên dịch sẵn thành file bytecode ELF ở môi trường CI/CD an toàn, giảm bề mặt tấn công trên máy chủ lọc.
+* **Xác thực mTLS & Ký số Snapshot:** 
+  * Thiết lập giao tiếp Control Plane <-> Node Agent qua HTTPS với xác thực hai chiều (mTLS).
+  * Control Plane thực hiện ký số lên mỗi gói `PolicySnapshot` bằng thuật toán Ed25519 (khóa ký có độ dài tối thiểu 256-bit). Node Agent bắt buộc phải xác minh chữ ký thành công trước khi hoán đổi (atomic swap) các bảng Maps trên nhân Linux.
+* **Xử lý ARP và Phòng vệ ARP Spoofing:** 
+  * Cấu hình ARP tĩnh (Static ARP) cho các Gateway/Backend quan trọng để tránh phân giải động.
+  * Node Agent liên tục giám sát sự thay đổi MAC trong bảng ARP của hệ điều hành. Nếu phát hiện thay đổi bất thường đối với IP Gateway, Node Agent sẽ giữ lại cấu hình MAC cũ trong thời gian ngắn, gửi cảnh báo khẩn cấp (Critical Alert) về Control Plane và yêu cầu Admin xác nhận thay vì tự động chấp nhận.
+* **Tối ưu hóa Map eBPF & Tránh vượt giới hạn Verifier:**
+  * Đặt kích thước giới hạn (Max Entries) lớn cho Map `rate_limit_stats` và chạy tiến trình dọn dẹp định kỳ cho các IP không hoạt động để tránh cạn kiệt tài nguyên Map.
+  * Tránh duyệt tuần tự 256 rules trong XDP bằng cách tách biệt so khớp IP qua LPM Trie, Port/Protocol qua Hash Map và sử dụng cơ chế gọi đuôi (Tail Calls) để chia nhỏ chương trình eBPF nhằm tránh vượt giới hạn instruction của Verifier.
+
+### 9.3. Phòng vệ Threat Intelligence & SSRF
+* **Chặn SSRF & DNS Rebinding cho Ingestion Daemon:** 
+  * HTTP Client thực hiện cào feed sẽ tự động phân giải DNS và loại bỏ mọi địa chỉ IP nội bộ, loopback, private và multicast (RFC1918, RFC1122, RFC5735).
+  * Để ngăn chặn tấn công DNS Rebinding, client sau khi xác thực DNS sẽ **thực hiện kết nối HTTP trực tiếp đến địa chỉ IP đã phân giải và được kiểm tra an toàn**, đồng thời thiết lập tiêu đề `Host` (Host Header) trong HTTP Request bằng tên miền gốc của feed.
+* **Sanity Checks & Rate Limits:** 
+  * Giới hạn kích thước file tải từ Feeds (tối đa 10MB) và số lượng bản ghi tối đa trên mỗi feed (tối đa 50,000 IPs).
+  * Lọc bỏ các dải IP đặc biệt (`0.0.0.0/0`, `127.0.0.0/8`, v.v.) khỏi kết quả nạp feed để tránh gây mất kết nối dịch vụ lõi.
+
+### 9.4. Ghi vết thay đổi & Bảo vệ dữ liệu nhạy cảm
+* **Mã hóa dữ liệu nhạy cảm:** Các thông tin nhạy cảm lưu trữ trong Database như Telegram Bot Token (`bot_token`) và credentials của các Threat Feeds phải được mã hóa đối xứng ở tầng ứng dụng (Application-Level Encryption) sử dụng thuật toán AES-256-GCM với khóa giải mã được quản lý ngoài Database (qua biến môi trường hoặc KMS). Dữ liệu này bắt buộc phải được che dấu bằng chuỗi `*****` khi xuất ra JSON API response.
+* **Phòng chống SQL Injection trong ghi vết:** Sử dụng tham số hóa hoàn toàn (parameterized queries) hoặc hàm `set_config` an toàn khi gán các thiết lập session động (`SET LOCAL app.current_reason`, `SET LOCAL app.current_actor_id`) để triệt tiêu lỗ hổng SQL Injection từ đầu vào lý do thay đổi.
+* **Mở rộng cơ chế ghi vết (Audit Trail):** Thiết lập trigger tự động ghi nhật ký thay đổi cho toàn bộ các bảng cấu hình nhạy cảm khác bao gồm `rules`, `whitelist`, `blacklist`, `telegram_configs` và `app_users` chứ không chỉ riêng bảng `services`.
+* **Ràng buộc định dạng Token của Telegram:** Triển khai bộ lọc Regex kiểm tra định dạng Telegram Bot Token nghiêm ngặt (`^[0-9]+:[a-zA-Z0-9_-]+$`) trước khi lưu vào DB hoặc sử dụng để ngăn chặn HTTP request manipulation.
