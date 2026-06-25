@@ -1,0 +1,54 @@
+# Trạng thái Dự án
+
+**Cập nhật Cuối:** 2026-06-25T09:31:00+07:00  
+**Công việc Hiện tại:** Khởi tạo dự án — Project Spec Files Initialization
+
+---
+
+## Các Quyết định Gần đây (Trong 60 ngày)
+
+### AD-001: Sử dụng quy trình phát triển TLC Spec-Driven Development (2026-06-25)
+
+**Quyết định:** Áp dụng phương pháp luận Spec-Driven của Tech Lead's Club để thiết kế và thực thi toàn bộ dự án này.  
+**Lý do:** Dự án Anti-DDoS Scrubbing Gateway liên quan đến lập trình hệ thống cấp thấp (eBPF/XDP trong Kernel) và tích hợp các lớp phức tạp (Control Plane Go, Database RLS/Triggers, UI React). Cần có thiết kế và đặc tả cực kỳ rõ ràng để tránh sai sót.  
+**Đánh đổi:** Tốn thêm thời gian chuẩn bị và lập kế hoạch ban đầu, nhưng giảm thiểu lỗi kiến trúc và thời gian sửa lỗi về sau.  
+**Tác động:** Tất cả các tính năng tiếp theo đều sẽ đi qua các pha Specify → Design → Tasks → Execute trước khi lập trình.
+
+---
+
+## Các Blockers đang hoạt động
+
+Hiện tại chưa ghi nhận blocker nào.
+
+---
+
+## Bài học Kinh nghiệm
+
+Chưa có bài học nào được ghi nhận cho đến thời điểm hiện tại.
+
+---
+
+## Các Tác vụ Nhanh đã Hoàn thành
+
+| #   | Mô tả | Ngày | Commit | Trạng thái |
+| --- | ----- | ---- | ------ | ---------- |
+
+---
+
+## Các Ý tưởng Tạm hoãn
+
+Các ý tưởng ghi nhận trong quá trình phát triển sẽ được đưa vào đây để tránh phình to phạm vi của v1 (scope creep).
+
+---
+
+## Danh sách Todos
+
+Ghi nhận các luồng suy nghĩ và hành động đang thực hiện dở dang không nằm trong danh sách tasks chính.
+
+- [ ] Thực hiện phân tích codebase/ brownfield mapping nếu có mã nguồn được thêm vào.
+
+---
+
+## Tùy chọn Ưu tiên (Preferences)
+
+**Hướng dẫn Mô hình đã Hiển thị:** 2026-06-25T09:31:00+07:00
