@@ -1,7 +1,7 @@
 # Trạng thái Dự án
 
-**Cập nhật Cuối:** 2026-06-25T09:31:00+07:00  
-**Công việc Hiện tại:** Khởi tạo dự án — Project Spec Files Initialization
+**Cập nhật Cuối:** 2026-06-29T13:37:00+07:00  
+**Công việc Hiện tại:** DESIGN Phase — Full System Design hoàn tất, chờ phê duyệt
 
 ---
 
@@ -13,6 +13,13 @@
 **Lý do:** Dự án Anti-DDoS Scrubbing Gateway liên quan đến lập trình hệ thống cấp thấp (eBPF/XDP trong Kernel) và tích hợp các lớp phức tạp (Control Plane Go, Database RLS/Triggers, UI React). Cần có thiết kế và đặc tả cực kỳ rõ ràng để tránh sai sót.  
 **Đánh đổi:** Tốn thêm thời gian chuẩn bị và lập kế hoạch ban đầu, nhưng giảm thiểu lỗi kiến trúc và thời gian sửa lỗi về sau.  
 **Tác động:** Tất cả các tính năng tiếp theo đều sẽ đi qua các pha Specify → Design → Tasks → Execute trước khi lập trình.
+
+### AD-002: Full System Design — Kiến trúc 5 lớp vận hành (2026-06-29)
+
+**Quyết định:** Tạo design.md toàn hệ thống cho tất cả 4 milestones, định nghĩa đầy đủ component interfaces, data models, error handling và project structure.  
+**Lý do:** Dự án có độ phức tạp Complex (multi-component: eBPF kernel C + Go Agent + Go Control Plane + PostgreSQL + React). Cần thiết kế tổng thể trước khi chia tasks để đảm bảo các lớp tương thích và giao tiếp đúng.  
+**Đánh đổi:** Design doc dài nhưng bao quát, giúp mọi task phía sau đều có context rõ ràng.  
+**Tác động:** File `.specs/features/full-system/design.md` là nguồn tham chiếu chính cho mọi task implementation.
 
 ---
 
