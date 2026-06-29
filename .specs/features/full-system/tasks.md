@@ -109,10 +109,11 @@ T33 → T34 → T35
 **Reuses**: None  
 
 **Done when**:
-- [ ] `go.mod` khởi tạo với module name `github.com/antiddos/scrubbing-gateway`
-- [ ] Makefile có targets: `build`, `test`, `ui-test`, `ui-build`, `alerting-postgres-test`
-- [ ] Tất cả thư mục từ Project Structure trong design.md được tạo
-- [ ] `go build ./...` chạy không lỗi (dù chưa có code)
+- [x] `go.mod` khởi tạo với module name `github.com/antiddos/scrubbing-gateway`
+- [x] Makefile có targets: `build`, `test`, `ui-test`, `ui-build`, `alerting-postgres-test`
+- [x] Tất cả thư mục từ Project Structure trong design.md được tạo
+- [x] `go build ./...` chạy không lỗi (dù chưa có code)
+
 
 **Tests**: none  
 **Gate**: build — `go build ./...`
