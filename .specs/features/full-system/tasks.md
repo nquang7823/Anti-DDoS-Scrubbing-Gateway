@@ -250,13 +250,14 @@ T33 → T34 → T35
 **Reuses**: `golang.org/x/crypto/bcrypt`, `crypto/rand`, `crypto/sha256`  
 
 **Done when**:
-- [ ] `Register(username, password, role)` → hash Bcrypt + INSERT app_users
-- [ ] `Login(username, password)` → verify Bcrypt + sinh JWT token
-- [ ] `ValidateJWT(token)` → parse + verify claims + return `Claims` struct
-- [ ] Session token = 32-byte CSPRNG → SHA-256 hash → stored in `user_sessions.token_hash`
-- [ ] JWT Claims struct đúng design: `UserID, Role, ViewOwnerUserID, AdminUserID, IsImpersonation`
-- [ ] Unit tests: ≥6 tests (register, login success, login fail, JWT valid, JWT expired, session creation)
-- [ ] Gate check passes: `go test ./internal/control/auth/...`
+- [x] `Register(username, password, role)` → hash Bcrypt + INSERT app_users
+- [x] `Login(username, password)` → verify Bcrypt + sinh JWT token
+- [x] `ValidateJWT(token)` → parse + verify claims + return `Claims` struct
+- [x] Session token = 32-byte CSPRNG → SHA-256 hash → stored in `user_sessions.token_hash`
+- [x] JWT Claims struct đúng design: `UserID, Role, ViewOwnerUserID, AdminUserID, IsImpersonation`
+- [x] Unit tests: ≥6 tests (register, login success, login fail, JWT valid, JWT expired, session creation)
+- [x] Gate check passes: `go test ./internal/control/auth/...`
+
 
 **Tests**: unit  
 **Gate**: quick — `go test ./internal/control/auth/`
