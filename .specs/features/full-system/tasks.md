@@ -175,13 +175,14 @@ T33 → T34 → T35
 **Reuses**: DDL, Trigger functions, RLS policies từ PRD.md Sections 5.2, 5.3  
 
 **Done when**:
-- [ ] 7 bảng mới được tạo (feed_sources, feed_runs, reputation_entries, feed_conflicts, telegram_configs, alerts, audit_logs)
-- [ ] GiST index `idx_reputation_entries_cidr` tồn tại
-- [ ] B-Tree index `idx_alerts_dedupe` tồn tại
-- [ ] Trigger `check_tenant_ip_ownership()` hoạt động trên `services`, `whitelist`, `blacklist`, `rules`
-- [ ] Trigger `log_services_change()` + `log_generic_change()` hoạt động trên tất cả 6 bảng nhạy cảm
-- [ ] RLS enabled + policies cho `services`, `whitelist`, `rules`, `telegram_configs`
-- [ ] Down migration xóa sạch tất cả
+- [x] 7 bảng mới được tạo (feed_sources, feed_runs, reputation_entries, feed_conflicts, telegram_configs, alerts, audit_logs)
+- [x] GiST index `idx_reputation_entries_cidr` tồn tại
+- [x] B-Tree index `idx_alerts_dedupe` tồn tại
+- [x] Trigger `check_tenant_ip_ownership()` hoạt động trên `services`, `whitelist`, `blacklist`, `rules`
+- [x] Trigger `log_services_change()` + `log_generic_change()` hoạt động trên tất cả 6 bảng nhạy cảm
+- [x] RLS enabled + policies cho `services`, `whitelist`, `rules`, `telegram_configs`
+- [x] Down migration xóa sạch tất cả
+
 
 **Tests**: integration  
 **Gate**: full — migration up + verify triggers fire + RLS filters data
