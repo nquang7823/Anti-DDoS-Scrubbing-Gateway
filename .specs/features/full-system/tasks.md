@@ -366,13 +366,14 @@ T33 → T34 → T35
 **Reuses**: `crypto/ed25519`, `crypto/sha256`  
 
 **Done when**:
-- [ ] `Compile(ownerUserID)` → SELECT whitelist + blacklist + rules + udp_ports → `PolicySnapshot` JSON struct
-- [ ] `Sign(snapshot)` → tính SHA-256 → ký Ed25519 → ghi vào `signature` field
-- [ ] `ResolveConflicts(ownerUserID, blacklist)` → loại bỏ IP trùng whitelist dựa trên `feed_conflicts` status
-- [ ] `FilterInfrastructureIPs(entries)` → loại bỏ Hardcoded Infrastructure Whitelist
-- [ ] PolicySnapshot struct đúng design (Version, SHA256, Signature, Whitelist, Blacklist, UDPPortBlocks, Rules)
-- [ ] Unit tests: ≥5 tests (compile output, sign verify, conflict resolution unresolved, conflict resolution blocked, infra filter)
-- [ ] Gate check passes: `go test ./internal/control/policy/...`
+- [x] `Compile(ownerUserID)` → SELECT whitelist + blacklist + rules + udp_ports → `PolicySnapshot` JSON struct
+- [x] `Sign(snapshot)` → tính SHA-256 → ký Ed25519 → ghi vào `signature` field
+- [x] `ResolveConflicts(ownerUserID, blacklist)` → loại bỏ IP trùng whitelist dựa trên `feed_conflicts` status
+- [x] `FilterInfrastructureIPs(entries)` → loại bỏ Hardcoded Infrastructure Whitelist
+- [x] PolicySnapshot struct đúng design (Version, SHA256, Signature, Whitelist, Blacklist, UDPPortBlocks, Rules)
+- [x] Unit tests: ≥5 tests (compile output, sign verify, conflict resolution unresolved, conflict resolution blocked, infra filter)
+- [x] Gate check passes: `go test ./internal/control/policy/...`
+
 
 **Tests**: unit  
 **Gate**: quick
