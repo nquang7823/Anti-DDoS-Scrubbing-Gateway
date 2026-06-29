@@ -199,12 +199,13 @@ T33 → T34 → T35
 **Reuses**: None  
 
 **Done when**:
-- [ ] Test RLS: User A không thấy services của User B (≥3 test cases)
-- [ ] Test IP Ownership: INSERT services với CIDR ngoài tenant_ip_allocations → RAISE EXCEPTION (≥2 test cases)
-- [ ] Test Audit Trail: INSERT/UPDATE/DELETE trên services → audit_logs ghi nhận đúng actor + reason (≥3 test cases)
-- [ ] Test Admin bypass RLS: Admin thấy tất cả records
-- [ ] Gate check passes: `make alerting-postgres-test`
-- [ ] Test count: ≥11 tests pass
+- [x] Test RLS: User A không thấy services của User B (≥3 test cases)
+- [x] Test IP Ownership: INSERT services với CIDR ngoài tenant_ip_allocations → RAISE EXCEPTION (≥2 test cases)
+- [x] Test Audit Trail: INSERT/UPDATE/DELETE trên services → audit_logs ghi nhận đúng actor + reason (≥3 test cases)
+- [x] Test Admin bypass RLS: Admin thấy tất cả records
+- [x] Gate check passes: `make alerting-postgres-test`
+- [x] Test count: ≥11 tests pass
+
 
 **Tests**: integration  
 **Gate**: full — `make alerting-postgres-test`
