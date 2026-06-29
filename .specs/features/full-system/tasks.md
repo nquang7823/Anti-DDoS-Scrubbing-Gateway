@@ -444,10 +444,10 @@ T33 → T34 → T35
 **Reuses**: C struct definitions từ design  
 
 **Done when**:
-- [ ] Tất cả 9 map definitions: `active_slot_map`, `whitelist_map_0/1`, `blacklist_map_0/1`, `udp_ports_map_0/1`, `custom_rules_map_0/1`, `rate_limit_stats`, `tx_devmap`, `xdp_events_map`, `tail_call_map`
-- [ ] Tất cả struct definitions: `lpm_key_v4`, `blacklist_value`, `custom_rule`, `xdp_drop_event`
-- [ ] Biên dịch thành công với `clang -target bpf`
-- [ ] Gate check: `make -C dataplane build` (compile only)
+- [x] Tất cả 9 map definitions: `active_slot_map`, `whitelist_map_0/1`, `blacklist_map_0/1`, `udp_ports_map_0/1`, `custom_rules_map_0/1`, `rate_limit_stats`, `tx_devmap`, `xdp_events_map`, `tail_call_map`
+- [x] Tất cả struct definitions: `lpm_key_v4`, `blacklist_value`, `custom_rule`, `xdp_drop_event`
+- [x] Biên dịch thành công với `clang -target bpf`
+- [x] Gate check: `make -C dataplane build` (compile only)
 
 **Tests**: build  
 **Gate**: build
