@@ -274,12 +274,13 @@ T33 → T34 → T35
 **Reuses**: JWT Claims from T7 interface (interface-compatible, not import-dependent)  
 
 **Done when**:
-- [ ] `RequireRole("admin")` → 403 nếu role không khớp
-- [ ] `ImpersonationGuard()` → 403 cho POST/PUT/PATCH/DELETE khi `is_impersonation=true`
-- [ ] `ImpersonationGuard()` → cho phép GET khi `is_impersonation=true`
-- [ ] `SetDBSession(db)` → `SET LOCAL app.current_actor_id`, `SET LOCAL app.current_reason` trước mỗi handler
-- [ ] Unit tests: ≥5 tests (role match, role reject, impersonation block mutation, impersonation allow read, DB session set)
-- [ ] Gate check passes: `go test ./internal/control/middleware/...`
+- [x] `RequireRole("admin")` → 403 nếu role không khớp
+- [x] `ImpersonationGuard()` → 403 cho POST/PUT/PATCH/DELETE khi `is_impersonation=true`
+- [x] `ImpersonationGuard()` → cho phép GET khi `is_impersonation=true`
+- [x] `SetDBSession(db)` → `SET LOCAL app.current_actor_id`, `SET LOCAL app.current_reason` trước mỗi handler
+- [x] Unit tests: ≥5 tests (role match, role reject, impersonation block mutation, impersonation allow read, DB session set)
+- [x] Gate check passes: `go test ./internal/control/middleware/...`
+
 
 **Tests**: unit  
 **Gate**: quick — `go test ./internal/control/middleware/ -run 'RBAC|Impersonation'`
