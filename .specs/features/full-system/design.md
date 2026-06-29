@@ -134,6 +134,135 @@ Tất cả maps cấu hình (trừ `active_slot_map`, `tx_devmap`, `rate_limit_s
 | `xdp_events_map` | `PERF_EVENT_ARRAY` | `__u32` (CPU) | `perf_event` | 0 (per-CPU) | Đẩy drop events về Agent |
 | `tail_call_map` | `PROG_ARRAY` | `__u32` (index) | `fd` (program) | 8 | Chứa các chương trình Tail Call |
 
+#### 1.3. Đặc tả eBPF Structs (Kernel-Space Data Structures)
+
+*Nguồn: [TDD.md Section 4.3](file:///home/trannam/Documents/AntiDDos/.specs/project/TDD.md#L166-L253)*
+
+**1. active_slot_map:**
+```c
+struct {
+    __uint(type, BPF_MAP_TYPE_ARRAY);
+    __type(key, __u32);
+    __type(value, __u32);
+    __uint(max_entries, 1);
+} active_slot_map SEC(".maps");
+```
+
+**2. lpm_key_v4 (Key cho Whitelist & Blacklist LPM Trie):**
+```c
+struct lpm_key_v4 {
+    __u32 prefixlen; // Độ dài prefix mạng (ví dụ: 24 cho /24)
+    __u32 ip;        // IPv4 Address (Network Byte Order)
+};
+```
+
+**3. blacklist_value:**
+```c
+struct blacklist_value {
+    __u8 source_type;  // 1 = Thủ công, 2 = Threat Feed
+    __u64 expiry_time; // Thời gian hết hạn (nanoseconds lấy từ bpf_ktime_get_ns())
+};
+```
+
+**4. blacklist_map_0 & blacklist_map_1:**
+```c
+struct {
+    __uint(type, BPF_MAP_TYPE_LPM_TRIE);
+    __uint(map_flags, BPF_F_NO_PREALLOC);
+    __type(key, struct lpm_key_v4);
+    __type(value, struct blacklist_value);
+    __uint(max_entries, 100000);
+} blacklist_map_0 SEC(".maps"), blacklist_map_1 SEC(".maps");
+```
+
+**5. custom_rule:**
+```c
+struct custom_rule {
+    __u8 enabled;
+    __u8 protocol;          // 6 = TCP, 17 = UDP, 0 = ANY
+    __u32 src_ip;
+    __u32 src_mask;
+    __u32 dst_ip;
+    __u32 dst_mask;
+    __u16 src_port_min;
+    __u16 src_port_max;
+    __u16 dst_port_min;
+    __u16 dst_port_max;
+    __u8 tcp_flags_mask;
+    __u8 tcp_flags_match;
+    __u32 rate_limit_pps;
+    __u64 rate_limit_bps;
+    __u8 action;            // 0 = Drop, 1 = Accept, 2 = Redirect
+    __u32 redirect_ifindex; // Cổng card mạng đầu ra
+    unsigned char dest_mac[6]; // Địa chỉ MAC của Gateway kế tiếp
+};
+```
+
+**6. custom_rules_map_0 & custom_rules_map_1:**
+```c
+struct {
+    __uint(type, BPF_MAP_TYPE_ARRAY);
+    __type(key, __u32);          // Chỉ mục từ 0 đến 255 (Độ ưu tiên)
+    __type(value, struct custom_rule);
+    __uint(max_entries, 256);
+} custom_rules_map_0 SEC(".maps"), custom_rules_map_1 SEC(".maps");
+```
+
+**7. xdp_drop_event (Đẩy về Agent qua perf buffer):**
+```c
+struct xdp_drop_event {
+    __u32 src_ip;
+    __u32 dst_ip;
+    __u16 src_port;
+    __u16 dst_port;
+    __u8 protocol;
+    __u8 drop_reason; // 1 = Blacklist, 2 = UDP Port Block, 3 = Rule Drop, 4 = Rate Limit Drop
+    __u32 rule_id;    // Chỉ số rule (nếu do custom rule kích hoạt)
+};
+```
+
+#### 1.4. Luồng Xử lý Gói tin (Packet Processing Flow)
+
+*Nguồn: [TDD.md Section 4.2.1](file:///home/trannam/Documents/AntiDDos/.specs/project/TDD.md#L123-L162)*
+
+```mermaid
+%%{init: {'theme': 'base', 'themeVariables': {'primaryColor': '#4f46e5', 'primaryTextColor': '#ffffff', 'primaryBorderColor': '#3730a3', 'lineColor': '#94a3b8', 'secondaryColor': '#10b981', 'tertiaryColor': '#f59e0b', 'background': '#ffffff', 'mainBkg': '#f8fafc', 'nodeBorder': '#cbd5e1', 'clusterBkg': '#f1f5f9', 'clusterBorder': '#e2e8f0', 'titleColor': '#1e293b', 'edgeLabelBackground': '#ffffff', 'textColor': '#334155'}}}%%
+flowchart TD
+    Start([Nhận gói tin tại WAN NIC]) --> Hook[XDP Entry Hook]
+    Hook --> Parse[Phân tích Ethernet / IP / Protocol Header]
+    
+    Parse --> ReadSlot{Đọc active_slot_map}
+    ReadSlot -->|Active Slot = 0| MapSlot0[Truy vấn Map hệ 0]
+    ReadSlot -->|Active Slot = 1| MapSlot1[Truy vấn Map hệ 1]
+
+    MapSlot0 & MapSlot1 --> WhitelistQuery{Khớp IP Whitelist?}
+    WhitelistQuery -->|Có| Pass([XDP_PASS: Đi tới Redirect Engine])
+    
+    WhitelistQuery -->|Không| BlacklistQuery{Khớp IP Blacklist?}
+    BlacklistQuery -->|Có| DropBlacklist[Kiểm tra Expiry Time]
+    DropBlacklist --> ExpiryCheck{Đã hết hạn?}
+    ExpiryCheck -->|Không| DropAction([XDP_DROP: Bỏ gói tin])
+    ExpiryCheck -->|Có| CustomRulesQuery
+    
+    BlacklistQuery -->|Không| CustomRulesQuery{Khớp Custom Rules?}
+    CustomRulesQuery -->|Không| DefaultAction{Hành động mặc định}
+    
+    CustomRulesQuery -->|Có| MatchRule[Thực thi hành động của Rule]
+    MatchRule --> RuleAction{Action là gì?}
+    RuleAction -->|Drop| DropAction
+    RuleAction -->|Accept| Pass
+    RuleAction -->|Redirect| RedirectEngine[Redirect via tx_devmap]
+    
+    DefaultAction -->|Accept / Redirect| RedirectEngine
+    DefaultAction -->|Drop| DropAction
+    
+    RedirectEngine --> RedirSuccess{Chuyển tiếp thành công?}
+    RedirSuccess -->|Có| End([Gói tin gửi tới Backend])
+    RedirSuccess -->|Không| DropAction
+    
+    DropAction --> PerfEvent[Gửi Telemetry Event về Agent qua perf ring buffer]
+```
+
 ---
 
 ### Layer 2: Node Plane — Go Node Agent
@@ -168,6 +297,34 @@ Grace Period: SwapSlot() → sleep(50-100ms) → CleanupOldSlot()
 Mọi gói tin đang xử lý trên CPU cores khác phải kết thúc trước khi xóa map cũ.
 ```
 
+**Sequence Diagram — Cơ chế Hoán đổi Map A/B:**
+
+*Nguồn: [TDD.md Section 4.4.1](file:///home/trannam/Documents/AntiDDos/.specs/project/TDD.md#L258-L283)*
+
+```mermaid
+%%{init: {'theme': 'base', 'themeVariables': {'primaryColor': '#4f46e5', 'primaryTextColor': '#ffffff', 'primaryBorderColor': '#3730a3', 'lineColor': '#94a3b8', 'secondaryColor': '#10b981', 'tertiaryColor': '#f59e0b', 'background': '#ffffff', 'mainBkg': '#f8fafc', 'nodeBorder': '#cbd5e1', 'clusterBkg': '#f1f5f9', 'clusterBorder': '#e2e8f0', 'titleColor': '#1e293b', 'edgeLabelBackground': '#ffffff', 'textColor': '#334155'}}}%%
+sequenceDiagram
+    participant CP as Control Plane (Go)
+    participant AG as Node Agent (Go)
+    participant KM as active_slot_map (eBPF)
+    participant M0 as Maps Hệ 0 (eBPF)
+    participant M1 as Maps Hệ 1 (eBPF)
+
+    CP->>AG: 1. Phát hành PolicySnapshot (Version X)
+    AG->>KM: 2. Đọc giá trị slot hiện tại (ví dụ: đang là 0)
+    Note over AG: Xác định slot rảnh là 1
+    AG->>M1: 3. Xóa dữ liệu cũ và nạp cấu hình mới vào Maps Hệ 1
+    Note over AG: Việc nạp dữ liệu diễn ra hoàn toàn an toàn,<br/>Kernel vẫn đang đọc từ Maps Hệ 0
+    AG->>KM: 4. Ghi nguyên tử active_slot_map[0] = 1
+    Note over KM: Chuyển đổi trạng thái chỉ trong 1 lệnh duy nhất
+    Note over M1: Nhân Linux bắt đầu định tuyến gói tin theo Maps Hệ 1
+    Note over AG: Đợi Grace Period (50ms - 100ms) để các<br/>gói tin đang xử lý dở ở Maps Hệ 0 kết thúc hoàn toàn
+    AG->>M0: 5. Xóa dọn dẹp dữ liệu cũ trên Maps Hệ 0
+```
+
+> [!IMPORTANT]
+> **Grace Period (Khoảng trễ đồng bộ):** Node Agent bắt buộc phải trì hoãn một khoảng thời gian (Grace Period, đề xuất 50-100ms) sau khi đổi active slot map trước khi tiến hành dọn dẹp hệ map cũ để đảm bảo không xảy ra race condition với các gói tin eBPF đang được xử lý song song trên các core CPU khác.
+
 #### 2.3. ARP/Neighbor Resolver (`agent/arp/`)
 
 - **Purpose**: Phân giải MAC đích cho gateway kế tiếp và phát hiện ARP Spoofing.
@@ -177,6 +334,33 @@ Mọi gói tin đang xử lý trên CPU cores khác phải kết thúc trước 
   - `func (r *Resolver) Monitor(ctx context.Context) <-chan ARPChange` — Giám sát thay đổi ARP cache
   - `func (r *Resolver) ValidateMAC(ip net.IP, mac net.HardwareAddr, staticConfig *StaticARPConfig) error` — Xác thực MAC hợp lệ
 - **Dependencies**: `net` stdlib, Linux ARP cache (`/proc/net/arp` hoặc netlink)
+
+**Flowchart — Cơ chế phân giải ARP/Neighbor Discovery:**
+
+*Nguồn: [TDD.md Section 4.4.2](file:///home/trannam/Documents/AntiDDos/.specs/project/TDD.md#L286-L314)*
+
+```mermaid
+%%{init: {'theme': 'base', 'themeVariables': {'primaryColor': '#4f46e5', 'primaryTextColor': '#ffffff', 'primaryBorderColor': '#3730a3', 'lineColor': '#94a3b8', 'secondaryColor': '#10b981', 'tertiaryColor': '#f59e0b', 'background': '#ffffff', 'mainBkg': '#f8fafc', 'nodeBorder': '#cbd5e1', 'clusterBkg': '#f1f5f9', 'clusterBorder': '#e2e8f0', 'titleColor': '#1e293b', 'textColor': '#334155'}}}%%
+flowchart TD
+    Start([Định kỳ / Nhận cấu hình mới]) --> QueryARP[Gửi truy vấn ARP / Tra cứu ARP Cache]
+    QueryARP --> CheckMAC{Phân giải thành công?}
+    
+    CheckMAC -->|Không| FailClosed[Kích hoạt Fail-Closed]
+    FailClosed --> SetDrop[Cấu hình Rule Drop / Block]
+    SetDrop --> LoadMaps[Nạp cấu hình xuống eBPF maps]
+    SetDrop --> SendAlert[Gửi cảnh báo ARP thất bại về Control Plane]
+    
+    CheckMAC -->|Có| CompareMAC{MAC có thay đổi?}
+    CompareMAC -->|Không| NormalProcess[Cập nhật resolved_dst_mac vào Custom Rule]
+    NormalProcess --> LoadMaps
+    
+    CompareMAC -->|Có| ARPSpoofCheck{Có cấu hình ARP Tĩnh?}
+    ARPSpoofCheck -->|Có| AlertSpoof[Gửi cảnh báo ARP Spoofing khẩn cấp]
+    AlertSpoof --> KeepOld[Giữ nguyên MAC cũ trong thời gian ngắn]
+    KeepOld --> WaitAdmin[Chờ Admin xác nhận]
+    
+    ARPSpoofCheck -->|Không| NormalProcess
+```
 
 #### 2.4. Telemetry Reader (`agent/telemetry/`)
 
@@ -226,6 +410,32 @@ Mọi gói tin đang xử lý trên CPU cores khác phải kết thúc trước 
   - RLS Policies: `services_tenant_isolation`, `whitelist_tenant_isolation`, `rules_tenant_isolation`, `telegram_configs_tenant_isolation`
 - **Dependencies**: PostgreSQL 15+, `uuid-ossp` extension
 - **Reuses**: PostgreSQL native network types (`CIDR`), GiST indexing, RLS
+
+**Sơ đồ quan hệ thực thể (ERD):**
+
+*Nguồn: [TDD.md Section 5](file:///home/trannam/Documents/AntiDDos/.specs/project/TDD.md#L440-L464)*
+
+```mermaid
+%%{init: {'theme': 'base', 'themeVariables': {'primaryColor': '#4f46e5', 'primaryTextColor': '#ffffff', 'primaryBorderColor': '#3730a3', 'lineColor': '#94a3b8', 'secondaryColor': '#10b981', 'tertiaryColor': '#f59e0b', 'background': '#ffffff', 'mainBkg': '#f8fafc', 'nodeBorder': '#cbd5e1', 'clusterBkg': '#f1f5f9', 'clusterBorder': '#e2e8f0', 'titleColor': '#1e293b', 'edgeLabelBackground': '#ffffff', 'textColor': '#334155'}}}%%
+erDiagram
+    app_users ||--o{ tenant_ip_allocations : "sở hữu"
+    app_users ||--o{ user_sessions : "tạo"
+    app_users ||--o{ services : "cấu hình"
+    app_users ||--o{ whitelist : "cấu hình"
+    app_users ||--o{ blacklist : "chặn"
+    app_users ||--o{ rules : "thiết lập"
+    app_users ||--o{ udp_source_port_blocks : "chặn"
+    app_users ||--o{ policy_snapshots : "ký duyệt"
+    app_users ||--o{ telegram_configs : "cấu hình"
+    app_users ||--o{ alerts : "nhận"
+    app_users ||--o{ audit_logs : "thực hiện"
+
+    feed_sources ||--o{ feed_runs : "ghi nhận"
+    feed_sources ||--o{ reputation_entries : "chứa"
+    reputation_entries ||--o{ feed_conflicts : "gây ra"
+    whitelist ||--o{ feed_conflicts : "bị xung đột"
+    services ||--o{ alerts : "bị ảnh hưởng"
+```
 
 **Bảng chính theo nhóm chức năng:**
 
@@ -408,6 +618,25 @@ type RuleEntry struct {
 
 **Dedup Key Format:** `"{severity}:{type}:{affected_service_id}"`
 
+**Flowchart — Thuật toán Gộp Cảnh báo Telegram & Throttling:**
+
+*Nguồn: [TDD.md Section 4.4.3](file:///home/trannam/Documents/AntiDDos/.specs/project/TDD.md#L317-L333)*
+
+```mermaid
+%%{init: {'theme': 'base', 'themeVariables': {'primaryColor': '#4f46e5', 'primaryTextColor': '#ffffff', 'primaryBorderColor': '#3730a3', 'lineColor': '#94a3b8', 'secondaryColor': '#10b981', 'tertiaryColor': '#f59e0b', 'background': '#ffffff', 'mainBkg': '#f8fafc', 'nodeBorder': '#cbd5e1', 'clusterBkg': '#f1f5f9', 'clusterBorder': '#e2e8f0', 'titleColor': '#1e293b', 'textColor': '#334155'}}}%%
+flowchart TD
+    Start([Nhận Telemetry Event từ Agent]) --> GenKey["Sinh khóa gộp Dedupe Key:<br/>'severity:type:affected_service_id'"]
+    GenKey --> QueryDB{"Tìm alert trong DB có cùng Dedupe Key<br/>tạo trong vòng 60 giây qua?"}
+    
+    QueryDB -->|Tìm thấy| Found["Cập nhật tăng bộ đếm:<br/>dispatch_count = dispatch_count + 1"]
+    Found --> UpdateMetadata["Cập nhật thông tin mới vào metadata JSONB"]
+    UpdateMetadata --> NoSend([Kết thúc: Không gửi Telegram])
+    
+    QueryDB -->|Không tìm thấy| NotFound["Thêm mới alert vào DB<br/>dispatch_count = 1"]
+    NotFound --> SendHTML["Định dạng tin nhắn HTML"]
+    SendHTML --> SendTelegram([Gửi tin nhắn mới lên Telegram Bot])
+```
+
 #### 4.6. Feed Ingestion Scheduler (`internal/control/feeds/`)
 
 - **Purpose**: Đồng bộ Threat Intelligence Feeds theo lịch Cron, phát hiện xung đột với Whitelist.
@@ -429,6 +658,33 @@ type RuleEntry struct {
 5. Giới hạn: max 10MB, max 50,000 IPs/feed
 ```
 
+**Flowchart — Giải quyết Xung đột Threat Feed & Whitelist:**
+
+*Nguồn: [TDD.md Section 4.4.4](file:///home/trannam/Documents/AntiDDos/.specs/project/TDD.md#L335-L367)*
+
+```mermaid
+%%{init: {'theme': 'base', 'themeVariables': {'primaryColor': '#4f46e5', 'primaryTextColor': '#ffffff', 'primaryBorderColor': '#3730a3', 'lineColor': '#94a3b8', 'secondaryColor': '#10b981', 'tertiaryColor': '#f59e0b', 'background': '#ffffff', 'mainBkg': '#f8fafc', 'nodeBorder': '#cbd5e1', 'clusterBkg': '#f1f5f9', 'clusterBorder': '#e2e8f0', 'titleColor': '#1e293b', 'textColor': '#334155'}}}%%
+flowchart TD
+    StartIngress([Đồng bộ Threat Feed hoàn tất]) --> DetectConflict[So khớp IP: reputation_entries.cidr && whitelist.cidr]
+    DetectConflict --> IsOverlap{Phát hiện giao thoa?}
+    
+    IsOverlap -->|Có| CreateConflict["Tạo bản ghi feed_conflicts<br/>Trạng thái mặc định: unresolved"]
+    IsOverlap -->|Không| EndIngress([Kết thúc nạp feed])
+    CreateConflict --> EndIngress
+    
+    StartCompile([Biên dịch Policy Snapshot]) --> UnionList[Hợp nhất Blacklist thủ công & Threat Feed IP]
+    UnionList --> CheckConflict{Trùng khớp với Whitelist của khách hàng?}
+    
+    CheckConflict -->|Không| KeepIP[Giữ IP trong Snapshot Blacklist]
+    CheckConflict -->|Có| QueryStatus[Tra cứu trạng thái trong feed_conflicts]
+    
+    QueryStatus --> StatusDecision{Trạng thái là gì?}
+    StatusDecision -->|unresolved / bypassed| WhitelistWins["Loại bỏ IP khỏi Blacklist gửi xuống Agent<br/>* Whitelist ưu tiên cao nhất *"]
+    StatusDecision -->|blocked| AdminBlock[Giữ IP chặn trong Blacklist gửi xuống Agent]
+    
+    WhitelistWins & AdminBlock & KeepIP --> EndCompile([Snapshot hoàn thành])
+```
+
 #### 4.7. Encryption Service (`internal/control/crypto/`)
 
 - **Purpose**: Mã hóa/giải mã AES-256-GCM cho dữ liệu nhạy cảm, masking khi xuất API.
@@ -446,6 +702,102 @@ Encryption Key = os.Getenv("ANTIDDOS_ENCRYPTION_KEY") (32 bytes, hex-encoded)
 IV/Nonce = crypto/rand 12 bytes (mỗi lần mã hóa sinh mới)
 Stored format = IV (12 bytes) || Ciphertext || GCM Tag (16 bytes)
 ```
+
+---
+
+### REST API Endpoints (Control Plane Contracts)
+
+*Nguồn: [TDD.md Section 4.5](file:///home/trannam/Documents/AntiDDos/.specs/project/TDD.md#L372-L437)*
+
+Các API chính được phân quyền qua Middleware JWT:
+
+#### API Quản lý Cấu hình Dịch vụ (Services)
+
+| Method | Endpoint | Quyền hạn | Mô tả |
+| --- | --- | --- | --- |
+| `GET` | `/api/v1/services` | `RoleUser` (chỉ của mình), `RoleAdmin` (toàn bộ hoặc giả lập) | Danh sách dịch vụ đang được bảo vệ |
+| `POST` | `/api/v1/services` | `RoleUser`, `RoleAdmin` (không cho phép token giả lập) | Tạo dịch vụ mới + trigger audit log |
+| `PUT` | `/api/v1/services/:id` | `RoleUser` (sở hữu), `RoleAdmin` | Cập nhật dịch vụ |
+| `DELETE` | `/api/v1/services/:id` | `RoleUser` (sở hữu), `RoleAdmin` | Xóa dịch vụ |
+
+**Ví dụ Request Body `POST /api/v1/services`:**
+```json
+{
+  "name": "Web Application Server",
+  "description": "Bảo vệ cụm Web chính",
+  "backend_cidr": "203.0.113.10/32",
+  "protocol": "TCP",
+  "allowed_ports": [80, 443],
+  "output_interface": "eth1",
+  "criticality": "high",
+  "protection_mode": "active",
+  "reason": "Thêm mới dịch vụ phục vụ chiến dịch Marketing"
+}
+```
+
+#### API Biên dịch và Lấy Snapshot Chính sách (Dành cho Agent)
+
+| Method | Endpoint | Quyền hạn | Mô tả |
+| --- | --- | --- | --- |
+| `GET` | `/api/v1/agent/snapshot` | `Daemon` (Node Token + mTLS) | Lấy PolicySnapshot mới nhất |
+| `POST` | `/api/v1/agent/heartbeat` | `Daemon` | Gửi báo cáo trạng thái node |
+| `POST` | `/api/v1/agent/telemetry` | `Daemon` | Gửi batch telemetry events |
+
+**Ví dụ Response `GET /api/v1/agent/snapshot`:**
+```json
+{
+  "version": 142,
+  "sha256": "8f3c3a...7a2",
+  "signature": "ed25519_signature_hex...",
+  "whitelist": ["198.51.100.0/24"],
+  "blacklist": [
+    {"cidr": "192.0.2.1/32", "source_type": 1, "expiry_time": 0},
+    {"cidr": "203.0.113.50/32", "source_type": 2, "expiry_time": 1719324500000000000}
+  ],
+  "udp_port_blocks": [1900, 5060],
+  "rules": [
+    {
+      "priority": 10,
+      "protocol": 17,
+      "src_cidr": "0.0.0.0/0",
+      "dst_cidr": "203.0.113.10/32",
+      "dst_port_min": 80,
+      "dst_port_max": 80,
+      "action": 2,
+      "redirect_ifindex": 3,
+      "dest_mac": "00:50:56:ab:cd:ef"
+    }
+  ]
+}
+```
+
+#### API Kích hoạt Phiên Giả lập (Admin Impersonation)
+
+| Method | Endpoint | Quyền hạn | Mô tả |
+| --- | --- | --- | --- |
+| `POST` | `/api/v1/admin/impersonate` | Chỉ `RoleAdmin` | Sinh JWT token giả lập chỉ đọc (TTL tối đa 15 phút) |
+
+**Request Body:** `{"target_user_id": "uuid-cua-khach-hang", "reason": "Lý do giả lập hỗ trợ kỹ thuật"}`
+
+**Cơ chế ghi nhật ký:** Mỗi phiên giả lập ghi `admin_impersonation_logs` (admin, user bị giả lập, thời gian, lý do).
+
+#### Các API CRUD khác
+
+| Method | Endpoint | Quyền hạn | Mô tả |
+| --- | --- | --- | --- |
+| `GET/POST/PUT/DELETE` | `/api/v1/rules` | `RoleUser`, `RoleAdmin` | Quản lý luật lọc tùy chỉnh |
+| `GET/POST/DELETE` | `/api/v1/whitelist` | `RoleUser`, `RoleAdmin` | Quản lý danh sách IP tin cậy |
+| `GET/POST/DELETE` | `/api/v1/blacklist` | `RoleUser`, `RoleAdmin` | Quản lý danh sách IP chặn |
+| `GET/POST/DELETE` | `/api/v1/udp-ports` | `RoleUser`, `RoleAdmin` | Quản lý chặn cổng UDP |
+| `GET/POST` | `/api/v1/snapshots` | `RoleUser`, `RoleAdmin` | Backup/Restore snapshot chính sách |
+| `GET` | `/api/v1/alerts` | `RoleUser` (của mình), `RoleAdmin` | Lịch sử sự cố |
+| `GET` | `/api/v1/audit-logs` | `RoleUser` (của mình), `RoleAdmin` | Nhật ký thay đổi cấu hình |
+| `GET/POST/PUT/DELETE` | `/api/v1/admin/feeds` | Chỉ `RoleAdmin` | Quản lý nguồn Threat Feed |
+| `GET` | `/api/v1/admin/feed-runs` | Chỉ `RoleAdmin` | Lịch sử đồng bộ feed |
+| `GET/PUT` | `/api/v1/admin/feed-conflicts` | Chỉ `RoleAdmin` | Quản lý xung đột IP |
+| `GET/POST/PUT` | `/api/v1/telegram-configs` | `RoleUser`, `RoleAdmin` | Cấu hình cảnh báo Telegram |
+| `GET` | `/api/v1/admin/nodes` | Chỉ `RoleAdmin` | Danh sách Node Agent |
+| `GET/POST/PUT/DELETE` | `/api/v1/admin/accounts` | Chỉ `RoleAdmin` | Quản lý tài khoản người dùng |
 
 ---
 
@@ -712,6 +1064,165 @@ AntiDDos/
 
 ---
 
+## Rủi ro & Biện pháp Khắc phục (Risks & Mitigation)
+
+*Nguồn: [TDD.md Section 6](file:///home/trannam/Documents/AntiDDos/.specs/project/TDD.md#L474-L484)*
+
+| Rủi ro kỹ thuật | Mức độ | Khả năng | Biện pháp khắc phục |
+| :--- | :--- | :--- | :--- |
+| **Tràn bộ nhớ hoặc Verifier từ chối chương trình eBPF** do logic quá phức tạp | Cao | Trung bình | Tách nhỏ bằng Tail Calls, dùng LPM Trie $O(L)$ thay vì duyệt mảng $O(N)$ |
+| **Race Condition khi hoán đổi Map A/B** — dọn map cũ quá sớm | Cao | Trung bình | Double-Buffering nguyên tử + **Grace Period 50-100ms** bắt buộc |
+| **ARP Spoofing hoặc lỗi phân giải MAC** — giả mạo gateway | Cao | Trung bình | Giám sát ARP + xác thực MAC. ARP thay đổi → chặn + báo động. Fail → **Fail-Closed** |
+| **Spam cảnh báo hoặc DoS API Control Plane** | Cao | Trung bình | **Deduplication & Throttling** 60s cho Telegram + **Rate Limiting Middleware** toàn bộ API |
+| **Admin lạm dụng phiên giả lập** | Cao | Thấp | Middleware chặn mutation + JWT chứa `admin_user_id` + TTL 15 phút + log chi tiết |
+| **Threat Feed khổng lồ gây nghẽn DB + tự chặn hạ tầng** | Cao | Trung bình | So khớp CIDR bất đồng bộ theo batch + **Hardcoded Infrastructure Whitelist** |
+
+---
+
+## Kế hoạch Triển khai (Implementation Plan)
+
+*Nguồn: [TDD.md Section 7](file:///home/trannam/Documents/AntiDDos/.specs/project/TDD.md#L487-L517)*
+
+```mermaid
+%%{init: {'theme': 'base', 'themeVariables': {'primaryColor': '#4f46e5', 'primaryTextColor': '#ffffff', 'primaryBorderColor': '#3730a3', 'lineColor': '#94a3b8', 'secondaryColor': '#10b981', 'tertiaryColor': '#f59e0b', 'background': '#ffffff', 'mainBkg': '#f8fafc', 'nodeBorder': '#cbd5e1', 'clusterBkg': '#f1f5f9', 'clusterBorder': '#e2e8f0', 'titleColor': '#1e293b', 'textColor': '#334155'}}}%%
+gantt
+    title Kế hoạch Triển khai dự án Anti-DDoS Scrubbing Gateway
+    dateFormat  YYYY-MM-DD
+    section Giai đoạn 1: Core & DB Setup
+    Thiết lập PostgreSQL (DDL, Triggers, RLS) :active, p1, 2026-06-26, 4d
+    Biên dịch eBPF/XDP CO-RE ban đầu : p2, after p1, 4d
+    section Giai đoạn 2: Node Agent & Data Plane
+    Phát triển Node Agent Daemon (Double-buffering & ARP) : p3, after p2, 5d
+    Tích hợp mTLS giữa Control Plane và Node Agent : p4, after p3, 3d
+    section Giai đoạn 3: Control Plane APIs
+    Xây dựng HTTP API, JWT, RBAC & Impersonation Middleware : p5, after p4, 5d
+    Biên dịch Snapshot chính sách & ký số Ed25519 : p6, after p5, 4d
+    section Giai đoạn 4: Management & Frontend
+    Phát triển Dashboard React (Vite & Vanilla CSS) : p7, after p6, 5d
+    Tích hợp biểu đồ PPS/BPS realtime & Quản trị Rules : p8, after p7, 4d
+    section Giai đoạn 5: Testing & Deployment
+    Kiểm thử tích hợp, Load test và Rollout : p9, after p8, 5d
+```
+
+**Chi tiết theo tuần:**
+- **Tuần 1** (Giai đoạn 1 & 2): Schema DB, RLS, Audit triggers + eBPF/XDP C code + LPM Trie Maps
+- **Tuần 2** (Giai đoạn 2 & 3): Go Node Agent, Double-Buffering, perf ring buffer + mTLS
+- **Tuần 3** (Giai đoạn 3 & 4): REST APIs, AES-256-GCM encryption, Threat Feeds scheduler, Conflict detection
+- **Tuần 4** (Giai đoạn 4 & 5): React Dashboard, Integration tests, Load tests
+
+---
+
+## Xem xét An ninh & Bảo mật (Security Considerations)
+
+*Nguồn: [TDD.md Section 8](file:///home/trannam/Documents/AntiDDos/.specs/project/TDD.md#L520-L551)*
+
+### 8.1. Bảo mật dữ liệu tĩnh (Encryption at Rest)
+- Telegram Bot Token và Feed credentials → mã hóa **AES-256-GCM** ở tầng ứng dụng
+- Mỗi lần mã hóa: IV/Nonce ngẫu nhiên 12-byte từ `crypto/rand` — lưu kèm bản mã
+- Khóa mã hóa qua biến môi trường — **không bao giờ** ghi vào log
+- API response → che dấu bằng `*****`
+- Hỗ trợ key rotation định kỳ
+
+### 8.2. Bảo mật truyền tải & Xác thực Node (Security in Transit)
+- Control Plane ↔ Node Agent: **mTLS** — xác thực hai chiều bằng chứng chỉ nội bộ
+- Định danh Node Agent qua **Common Name (CN)** trong Client Certificate
+- File Node Token trên Agent: phân quyền `0400`/`0600` chỉ `root` đọc
+- Dashboard ↔ Control Plane: **HTTPS / TLS 1.3**
+
+### 8.3. eBPF Security & Isolation
+- Biên dịch sẵn CO-RE tại CI/CD — không cài `clang`/`llvm` trên Node Agent
+- Agent chạy `root` nhưng chỉ giao tiếp qua cổng mạng nội bộ giới hạn
+
+### 8.4. Bảo vệ phiên giả lập Admin
+- JWT Token giả lập chứa: `view_owner_user_id`, `admin_user_id`, `is_impersonation: true`
+- Middleware chặn tất cả POST/PUT/PATCH/DELETE → `403 Forbidden`
+- TTL tối đa 15 phút
+- Tất cả truy cập đọc được ghi vào `admin_impersonation_logs`
+
+### 8.5. Rate Limiting API Control Plane
+- Rate Limiting Middleware trên toàn bộ REST API endpoints
+- Giới hạn chặt chẽ cho `/api/v1/admin/impersonate` và `/api/v1/agent/snapshot`
+
+### 8.6. Phòng chống Threat Feed Sanitization
+- **Hardcoded Infrastructure Whitelist**: IP Control Plane, DNS, Router, Node Agent → không bao giờ bị chặn
+- CIDR conflict detection chạy bất đồng bộ theo batch
+
+---
+
+## Chiến lược Kiểm thử (Testing Strategy)
+
+*Nguồn: [TDD.md Section 9](file:///home/trannam/Documents/AntiDDos/.specs/project/TDD.md#L554-L570)*
+
+### 9.1. Kiểm thử Tự động (Automated Tests)
+
+| Loại | Mô tả | Lệnh chạy |
+| --- | --- | --- |
+| **Unit Tests** | Go services: RBAC, JWT, Double-buffering, IP parser | `go test ./internal/control -run 'RBAC\|DashboardAPIIntegration\|ControlCoreIntegration\|Server'` |
+| **Integration Tests** | Kết nối DB, RLS hoạt động, luồng cảnh báo | `make alerting-postgres-test` |
+| **Frontend Tests** | UI Dashboard hoạt động mượt | `make ui-test` |
+| **E2E Tests** | Playwright: luồng đăng nhập, cấu hình, giả lập Admin | Playwright test suite |
+
+### 9.2. Kiểm thử Tải & Hiệu năng (Load & Performance)
+- Traffic Generator gửi TCP SYN flood, UDP flood trực tiếp vào WAN Interface
+- Mục tiêu: xử lý gói tin trong vài chục nano-giây, không rớt gói tin sạch tại 10Gbps+
+
+---
+
+## Giám sát & Cảnh báo (Monitoring & Observability)
+
+*Nguồn: [TDD.md Section 10](file:///home/trannam/Documents/AntiDDos/.specs/project/TDD.md#L573-L590)*
+
+### 10.1. Chỉ số đo đạc chính (Core Metrics)
+
+| Nhóm | Chỉ số | Chi tiết |
+| --- | --- | --- |
+| **Interface** | Bps, Pps | Card mạng WAN và LAN đầu ra |
+| **eBPF Data Plane** | Drop frequency by reason | Blacklist, UDP Port, Custom Rules, Rate Limit |
+| **Node Agent** | CPU, Memory, CP connection status | Heartbeat delay monitoring |
+| **Database** | Active connections, query latency | Network query execution time |
+
+### 10.2. Hệ thống Cảnh báo sự cố (Alerting Severity Levels)
+
+| Severity | Mô tả |
+| --- | --- |
+| `Low` | Dấu hiệu quét cổng, lưu lượng tăng nhẹ dưới ngưỡng |
+| `Medium` | Tấn công nhỏ đã chặn, dịch vụ bình thường |
+| `High` | Tấn công quy mô lớn, tài nguyên máy chủ lọc tăng cao |
+| `Critical` | Mất kết nối Node Agent, ARP Fail-Closed |
+
+---
+
+## Kế hoạch Rollback (Rollback Plan)
+
+*Nguồn: [TDD.md Section 11](file:///home/trannam/Documents/AntiDDos/.specs/project/TDD.md#L593-L611)*
+
+### 11.1. Điều kiện kích hoạt Rollback
+- Tỷ lệ gói tin hợp lệ bị rớt đột ngột > 1% gói tin sạch
+- Node Agent mất kết nối hoàn toàn sau cập nhật
+- eBPF/XDP gây Kernel Panic hoặc treo card mạng
+- Lỗi migration làm hỏng tính toàn vẹn dữ liệu
+
+### 11.2. Các bước Rollback nhanh (< 5 phút)
+1. **Khôi phục qua Snapshots:** Dashboard `Restore Snapshot` → Agent tự kéo snapshot cũ → Double-Buffering swap
+2. **Hạ cấp eBPF/Agent:** Nạp lại bytecode ELF cũ + restart Systemd service
+3. **Phục hồi Database:** Down migration hoặc restore từ backup tự động
+
+---
+
+## Chỉ số Thành công (Success Metrics)
+
+*Nguồn: [TDD.md Section 12](file:///home/trannam/Documents/AntiDDos/.specs/project/TDD.md#L614-L625)*
+
+| Tên chỉ số | Mục tiêu | Phương thức đo lường |
+| :--- | :--- | :--- |
+| **Độ trễ xử lý gói tin sạch** | < 100 nano-giây / gói tin | `bpf_ktime_get_ns()` trong mã eBPF |
+| **Tỷ lệ mất gói tin hợp lệ** | 0% khi tải dưới 10Gbps | Đo lưu lượng đầu vào/đầu ra card mạng sạch |
+| **Thời gian cập nhật chính sách** | < 500 mili-giây (Dashboard → Kernel) | Log mốc thời gian từ API đến Agent swap map |
+| **Tỷ lệ chặn chính xác IP Feeds** | > 99.9% | So khớp tự động giữa IP xấu và blacklist thực tế |
+| **Thời gian khôi phục sự cố** | < 5 phút khi lỗi cấu hình | Diễn tập khôi phục snapshot |
+
+---
+
 ## Checklist Xác nhận Thiết kế
 
 - [x] Tất cả 5 lớp đều có ranh giới rõ ràng và giao tiếp qua giao thức an toàn
@@ -725,3 +1236,13 @@ AntiDDos/
 - [x] Encryption at rest: AES-256-GCM cho secrets, masking `*****` trên API
 - [x] Audit Trail: triggers tự động cho tất cả bảng cấu hình nhạy cảm
 - [x] Admin Impersonation: read-only enforcement ở cả API middleware và UI
+- [x] REST API Endpoints đặc tả đầy đủ với response/request examples
+- [x] eBPF C structs chi tiết (lpm_key_v4, blacklist_value, custom_rule, xdp_drop_event)
+- [x] ERD (Entity Relationship Diagram) cho 15 bảng Database
+- [x] Risks & Mitigation table cho 6 rủi ro kỹ thuật chính
+- [x] Implementation Plan Gantt 4 tuần, 5 giai đoạn
+- [x] Security Considerations toàn diện 6 lĩnh vực
+- [x] Testing Strategy: Unit, Integration, Frontend, E2E, Load test
+- [x] Monitoring: 4 nhóm metrics, 4 severity levels
+- [x] Rollback Plan < 5 phút với 3 chiến lược phục hồi
+- [x] Success Metrics: 5 KPIs định lượng cho Production
