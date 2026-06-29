@@ -4,9 +4,14 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"testing"
 	"time"
 )
+
+func init() {
+	os.Setenv("ANTIDDOS_ENCRYPTION_KEY", "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
+}
 
 func TestNewServer(t *testing.T) {
 	cfg := &Config{Addr: ":8080"}
@@ -23,7 +28,7 @@ func TestHealthCheck(t *testing.T) {
 	req := httptest.NewRequest("GET", "/healthz", nil)
 	rr := httptest.NewRecorder()
 
-	server.Router.ServeHTTP(rr, req)
+	server.httpServer.Handler.ServeHTTP(rr, req)
 
 	if status := rr.Code; status != http.StatusOK {
 		t.Errorf("handler returned wrong status code: got %v want %v", status, http.StatusOK)

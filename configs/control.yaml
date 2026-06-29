@@ -1,0 +1,12 @@
+# Anti-DDoS Scrubbing Gateway Control Plane Configuration
+# Address to listen on
+addr: :8080
+
+# Database URL connection string
+db_url: postgres://postgres:postgres@localhost:5432/antiddos?sslmode=disable
+
+# JWT Signing Secret (must be changed in production!)
+jwt_secret: my_super_secret_key_123456789
+
+# AES-256 Hex-encoded encryption key (must be exactly 64 hex characters / 32 bytes)
+encrypt_key: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef

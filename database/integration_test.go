@@ -104,6 +104,15 @@ func TestDatabaseSchemaSuite(t *testing.T) {
 	superuserDB := getSuperuserDB(t)
 	defer superuserDB.Close()
 
+	// Clear tables to start with a pristine database state
+	_, _ = superuserDB.Exec("DELETE FROM rules")
+	_, _ = superuserDB.Exec("DELETE FROM whitelist")
+	_, _ = superuserDB.Exec("DELETE FROM blacklist")
+	_, _ = superuserDB.Exec("DELETE FROM services")
+	_, _ = superuserDB.Exec("DELETE FROM tenant_ip_allocations")
+	_, _ = superuserDB.Exec("DELETE FROM app_users")
+	_, _ = superuserDB.Exec("DELETE FROM audit_logs")
+
 	// Create and get the non-superuser DB for testing RLS
 	db := setupRLSDB(t, superuserDB)
 
