@@ -390,18 +390,18 @@ T33 → T34 → T35
 **Reuses**: Database queries, middleware interfaces  
 
 **Done when**:
-- [ ] `GET/POST/PUT/DELETE /api/v1/services` hoạt động
-- [ ] `GET/POST/PUT/DELETE /api/v1/rules` hoạt động
-- [ ] `GET/POST/DELETE /api/v1/whitelist` hoạt động
-- [ ] `GET/POST/DELETE /api/v1/blacklist` hoạt động
-- [ ] `GET/POST /api/v1/snapshots` hoạt động (backup/restore)
-- [ ] `GET /api/v1/agent/snapshot` trả PolicySnapshot JSON
-- [ ] `POST /api/v1/admin/impersonate` sinh impersonation token
-- [ ] `GET /api/v1/alerts`, `GET /api/v1/audit-logs` hoạt động
-- [ ] Tất cả handlers bắt buộc nhập `reason` cho mutations
-- [ ] Sensitive fields được mask (`*****`) trong responses
-- [ ] Unit tests: ≥12 tests (CRUD success + permission denied + impersonation block cho mỗi resource type)
-- [ ] Gate check passes: `go test ./internal/control/handlers/...`
+- [x] `GET/POST/PUT/DELETE /api/v1/services` hoạt động
+- [x] `GET/POST/PUT/DELETE /api/v1/rules` hoạt động
+- [x] `GET/POST/DELETE /api/v1/whitelist` hoạt động
+- [x] `GET/POST/DELETE /api/v1/blacklist` hoạt động
+- [x] `GET/POST /api/v1/snapshots` hoạt động (backup/restore)
+- [x] `GET /api/v1/agent/snapshot` trả PolicySnapshot JSON
+- [x] `POST /api/v1/admin/impersonate` sinh impersonation token
+- [x] `GET /api/v1/alerts`, `GET /api/v1/audit-logs` hoạt động
+- [x] Tất cả handlers bắt buộc nhập `reason` cho mutations
+- [x] Sensitive fields được mask (`*****`) trong responses
+- [x] Unit tests: ≥12 tests (CRUD success + permission denied + impersonation block cho mỗi resource type)
+- [x] Gate check passes: `go test ./internal/control/handlers/...`
 
 **Tests**: unit  
 **Gate**: quick
