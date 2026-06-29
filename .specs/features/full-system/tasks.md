@@ -344,11 +344,12 @@ T33 → T34 → T35
 **Reuses**: JWT Claims struct  
 
 **Done when**:
-- [ ] `CreateImpersonationToken(adminID, targetUserID, reason)` sinh JWT chứa `view_owner_user_id`, `admin_user_id`, `is_impersonation: true`
-- [ ] TTL tối đa 15 phút
-- [ ] Ghi `admin_impersonation_logs` entry vào DB khi sinh token
-- [ ] Unit tests: ≥3 tests (token generation, TTL validation, claims extraction)
-- [ ] Gate check passes
+- [x] `CreateImpersonationToken(adminID, targetUserID, reason)` sinh JWT chứa `view_owner_user_id`, `admin_user_id`, `is_impersonation: true`
+- [x] TTL tối đa 15 phút
+- [x] Ghi `admin_impersonation_logs` entry vào DB khi sinh token
+- [x] Unit tests: ≥3 tests (token generation, TTL validation, claims extraction)
+- [x] Gate check passes: `go test ./internal/control/auth/...`
+
 
 **Tests**: unit  
 **Gate**: quick
