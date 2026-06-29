@@ -226,13 +226,14 @@ T33 → T34 → T35
 **Reuses**: Go `net/http` stdlib  
 
 **Done when**:
-- [ ] `NewServer(cfg, db)` constructor hoạt động
-- [ ] `ListenAndServe` khởi chạy server trên port cấu hình
-- [ ] Middleware chain: `RateLimit → CORS → Auth → RBAC → Handler` (stubs)
-- [ ] Graceful shutdown với context cancellation
-- [ ] Health check endpoint `GET /healthz` trả về 200
-- [ ] Unit tests: ≥3 tests (server init, health check, graceful shutdown)
-- [ ] Gate check passes: `go test ./internal/control/...`
+- [x] `NewServer(cfg, db)` constructor hoạt động
+- [x] `ListenAndServe` khởi chạy server trên port cấu hình
+- [x] Middleware chain: `RateLimit → CORS → Auth → RBAC → Handler` (stubs)
+- [x] Graceful shutdown với context cancellation
+- [x] Health check endpoint `GET /healthz` trả về 200
+- [x] Unit tests: ≥3 tests (server init, health check, graceful shutdown)
+- [x] Gate check passes: `go test ./internal/control/...`
+
 
 **Tests**: unit  
 **Gate**: quick — `go test ./internal/control/ -run Server`
