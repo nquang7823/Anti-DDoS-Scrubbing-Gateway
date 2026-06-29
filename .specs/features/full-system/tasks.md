@@ -153,11 +153,12 @@ T33 → T34 → T35
 **Reuses**: DDL từ PRD.md Section 5  
 
 **Done when**:
-- [ ] 6 bảng được tạo với đúng constraints (CHECK, FK references)
-- [ ] GiST indexes cho `services.backend_cidr`, `whitelist.cidr`, `blacklist.cidr`
-- [ ] B-Tree indexes cho `owner_user_id` trên mỗi bảng
-- [ ] Down migration xóa sạch 6 bảng
-- [ ] Migration chạy thành công
+- [x] 6 bảng được tạo với đúng constraints (CHECK, FK references)
+- [x] GiST indexes cho `services.backend_cidr`, `whitelist.cidr`, `blacklist.cidr`
+- [x] B-Tree indexes cho `owner_user_id` trên mỗi bảng
+- [x] Down migration xóa sạch 6 bảng
+- [x] Migration chạy thành công
+
 
 **Tests**: integration  
 **Gate**: full — verify tables + indexes exist
