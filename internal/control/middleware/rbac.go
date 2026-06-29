@@ -15,6 +15,11 @@ const (
 	ConnKey   contextKey = "db_conn"
 )
 
+// GetContextWithClaims creates a new context with auth claims
+func GetContextWithClaims(ctx context.Context, claims *auth.Claims) context.Context {
+	return context.WithValue(ctx, ClaimsKey, claims)
+}
+
 func GetClaims(r *http.Request) (*auth.Claims, bool) {
 	claims, ok := r.Context().Value(ClaimsKey).(*auth.Claims)
 	return claims, ok
