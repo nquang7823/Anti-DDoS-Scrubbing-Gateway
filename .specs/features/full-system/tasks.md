@@ -418,12 +418,12 @@ T33 → T34 → T35
 **Reuses**: Tất cả modules từ T6-T13  
 
 **Done when**:
-- [ ] Server khởi chạy thành công với đầy đủ routes
-- [ ] Middleware chain hoạt động end-to-end: RateLimit → CORS → Auth(JWT) → RBAC → ImpersonationGuard → Handler
-- [ ] Config loaded từ YAML file hoặc env vars
-- [ ] Integration test: POST /api/v1/services → trigger DB audit log → verify
-- [ ] Gate check passes: `go test ./internal/control/ -run 'ControlCoreIntegration|DashboardAPIIntegration'`
-- [ ] Test count: ≥5 integration tests pass
+- [x] Server khởi chạy thành công với đầy đủ routes
+- [x] Middleware chain hoạt động end-to-end: RateLimit → CORS → Auth(JWT) → RBAC → ImpersonationGuard → Handler
+- [x] Config loaded từ YAML file hoặc env vars
+- [x] Integration test: POST /api/v1/services → trigger DB audit log → verify
+- [x] Gate check passes: `go test ./internal/control/ -run 'ControlCoreIntegration|DashboardAPIIntegration'`
+- [x] Test count: ≥5 integration tests pass
 
 **Tests**: integration  
 **Gate**: full
