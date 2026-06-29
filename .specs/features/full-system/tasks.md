@@ -130,12 +130,13 @@ T33 → T34 → T35
 **Reuses**: DDL từ PRD.md Section 5  
 
 **Done when**:
-- [ ] 3 bảng `app_users`, `user_sessions`, `tenant_ip_allocations` được tạo
-- [ ] `uuid-ossp` extension được kích hoạt
-- [ ] GiST index `idx_tenant_ip_allocations_cidr` tồn tại
-- [ ] B-Tree index `idx_tenant_ip_allocations_user` tồn tại
-- [ ] Down migration xóa sạch 3 bảng
-- [ ] Migration chạy thành công trên PostgreSQL 15+
+- [x] 3 bảng `app_users`, `user_sessions`, `tenant_ip_allocations` được tạo
+- [x] `uuid-ossp` extension được kích hoạt
+- [x] GiST index `idx_tenant_ip_allocations_cidr` tồn tại
+- [x] B-Tree index `idx_tenant_ip_allocations_user` tồn tại
+- [x] Down migration xóa sạch 3 bảng
+- [x] Migration chạy thành công trên PostgreSQL 15+
+
 
 **Tests**: integration  
 **Gate**: full — `psql -f 001_init_identity.up.sql` + verify tables exist
