@@ -297,11 +297,12 @@ T33 → T34 → T35
 **Reuses**: `golang.org/x/time/rate` hoặc custom token bucket  
 
 **Done when**:
-- [ ] `RateLimiter(rps, burst)` middleware hoạt động
-- [ ] Trả 429 Too Many Requests khi vượt ngưỡng
-- [ ] Per-IP rate limiting
-- [ ] Unit tests: ≥3 tests (under limit pass, over limit block, burst allowance)
-- [ ] Gate check passes: `go test ./internal/control/middleware/ -run RateLimit`
+- [x] `RateLimiter(rps, burst)` middleware hoạt động
+- [x] Trả 429 Too Many Requests khi vượt ngưỡng
+- [x] Per-IP rate limiting
+- [x] Unit tests: ≥3 tests (under limit pass, over limit block, burst allowance)
+- [x] Gate check passes: `go test ./internal/control/middleware/ -run RateLimit`
+
 
 **Tests**: unit  
 **Gate**: quick
