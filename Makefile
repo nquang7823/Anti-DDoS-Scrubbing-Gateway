@@ -13,4 +13,4 @@ ui-build:
 	@echo "UI build not implemented yet"
 
 alerting-postgres-test:
-	@echo "Database integration tests not implemented yet"
+	go test -v ./database/...
