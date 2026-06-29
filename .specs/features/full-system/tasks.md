@@ -319,14 +319,15 @@ T33 → T34 → T35
 **Reuses**: `crypto/aes`, `crypto/cipher`, `crypto/rand`  
 
 **Done when**:
-- [ ] `Encrypt(plaintext)` → AES-256-GCM với random 12-byte IV
-- [ ] `Decrypt(ciphertext)` → giải mã thành công
-- [ ] Stored format: `IV (12 bytes) || Ciphertext || GCM Tag (16 bytes)`
-- [ ] Key loaded từ `os.Getenv("ANTIDDOS_ENCRYPTION_KEY")` (32-byte hex)
-- [ ] `MaskSensitive(value)` → `"*****"`
-- [ ] Encrypt → Decrypt roundtrip hoạt động
-- [ ] Unit tests: ≥4 tests (encrypt/decrypt roundtrip, wrong key fails, mask output, nil/empty input)
-- [ ] Gate check passes: `go test ./internal/control/crypto/...`
+- [x] `Encrypt(plaintext)` → AES-256-GCM với random 12-byte IV
+- [x] `Decrypt(ciphertext)` → giải mã thành công
+- [x] Stored format: `IV (12 bytes) || Ciphertext || GCM Tag (16 bytes)`
+- [x] Key loaded từ `os.Getenv("ANTIDDOS_ENCRYPTION_KEY")` (32-byte hex)
+- [x] `MaskSensitive(value)` → `"*****"`
+- [x] Encrypt → Decrypt roundtrip hoạt động
+- [x] Unit tests: ≥4 tests (encrypt/decrypt roundtrip, wrong key fails, mask output, nil/empty input)
+- [x] Gate check passes: `go test ./internal/control/crypto/...`
+
 
 **Tests**: unit  
 **Gate**: quick
